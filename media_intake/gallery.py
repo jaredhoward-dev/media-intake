@@ -65,6 +65,8 @@ import xml.etree.ElementTree as ET
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bursts  # noqa: E402  (burst groups: pure functions over date, device, dHash, burst id)
+import event_names  # noqa: E402  (display names per event: <state>/event-names.json)
+from event_names import write_private_bytes  # noqa: E402
 import datecheck  # noqa: E402  (Dates to check: check-dates' report; Fix date writes through fix-dates' code)
 import intake  # noqa: E402  (constants, sidecar helpers, trash_allowed, exiftool_batch)
 import jobs  # noqa: E402  (trash / erase run as a detached job: <state>/jobs/gallery.*)
@@ -116,24 +118,7 @@ UNDO_KEEP = 50  # the last N undoable actions (Keep, Favorite, my tags, Rotate, 
 SHARE_OUT = os.path.join(HOME, "Pictures", "share-safe")
 SHARE_KEEP = 20  # the last N Share folders this server made, by job id, that Open folder may still open
 
-NS_RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-XMP_WANT = {
-    ("http://ns.adobe.com/lightroom/1.0/", "hierarchicalSubject"): "tags",
-    ("http://purl.org/dc/elements/1.1/", "subject"): "subject",  # the dc:Subject leaves (Undo restores them)
-    ("http://ns.adobe.com/photoshop/1.0/", "City"): "city",
-    ("http://ns.adobe.com/photoshop/1.0/", "State"): "state",
-    ("http://ns.adobe.com/photoshop/1.0/", "Country"): "country",
-    ("http://ns.adobe.com/exif/1.0/", "DateTimeOriginal"): "date",
-    ("http://ns.adobe.com/tiff/1.0/", "Orientation"): "orient",
-    ("http://iptc.org/std/Iptc4xmpExt/2008-02-29/", "Event"): "event",
-    ("http://www.digikam.org/ns/1.0/", "PickLabel"): "pick",
-    ("http://ns.adobe.com/xap/1.0/", "Rating"): "rating",  # XMP-xmp:Rating, 0-5 stars: >= 5 a favorite (owner.py)
-    ("http://www.digikam.org/ns/1.0/", "TagsList"): "tagslist",
-    ("http://ns.google.com/photos/1.0/camera/", "BurstID"): "burst_id",  # XMP-GCamera:BurstID, if a tool wrote it
-    ("http://ns.adobe.com/exif/1.0/", "GPSLatitude"): "gpslat",  # tag wrote them: My places, never sent to the page
-    ("http://ns.adobe.com/exif/1.0/", "GPSLongitude"): "gpslon",
-}
-LISTS = {"tags", "tagslist", "subject"}
+from sidecar_xmp import LISTS, NS_RDF, XMP_WANT, _split, read_xmp  # noqa: E402,F401  (intake reads events too)
 DATE_RX = re.compile(r"(\d{4})[-:](\d\d)[-:](\d\d)(?:[T ](\d\d):(\d\d))?")
 PATH_DATE = re.compile(r"(?:^|/)((?:19|20)\d\d)-(\d\d)(?:-(\d\d))?")
 NAME_DATE = re.compile(r"((?:19|20)\d\d)(\d\d)(\d\d)[_-]?(\d\d)?(\d\d)?")
@@ -141,38 +126,6 @@ FULL_DATE = re.compile(r"(\d{4})[-:](\d\d)[-:](\d\d)[T ](\d\d):(\d\d)(?::(\d\d))
 
 
 # ---------------------------------------------------------------- sidecars (read: stdlib XML, fast)
-def _split(tag):
-    if tag.startswith("{"):
-        ns, _, local = tag[1:].partition("}")
-        return ns, local
-    return "", tag
-
-
-def read_xmp(path):
-    """{tags, subject, tagslist, city, state, country, date, orient, event, pick, rating} from an XMP sidecar (a path, or
-    a binary file object)."""
-    try:
-        root = ET.parse(path).getroot()
-    except (ET.ParseError, OSError, ValueError):
-        return {}
-    out = {}
-    for d in root.iter(f"{{{NS_RDF}}}Description"):
-        for k, v in d.attrib.items():
-            name = XMP_WANT.get(_split(k))
-            if name:
-                out[name] = [v] if name in LISTS else v
-        for ch in d:
-            name = XMP_WANT.get(_split(ch.tag))
-            if not name:
-                continue
-            lis = [li.text or "" for li in ch.iter(f"{{{NS_RDF}}}li")]
-            if name in LISTS:
-                out[name] = lis or ([ch.text.strip()] if (ch.text or "").strip() else [])
-            else:
-                out[name] = (lis[0] if lis else (ch.text or "")).strip()
-    return out
-
-
 def norm_date(s):
     m = DATE_RX.search(s or "")
     if not m:
@@ -402,15 +355,6 @@ def private_cache():
         os.makedirs(d, mode=0o700, exist_ok=True)
     for d in (CACHE, THUMBS, PROXIES):
         os.chmod(d, 0o700)
-
-
-def write_private_bytes(p, data):
-    tmp = f"{p}.{os.getpid()}.{threading.get_ident()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, p)
 
 
 def file_orientation(it):
@@ -1049,33 +993,18 @@ def busy_text(holder=None):
 # The name the sidebar and the title show for an event, in place of its slug. One small file in the state folder,
 # never the sidecars: a display name belongs to the event, not to each of its files, so it is one atomic write
 # (never one per file, never two files disagreeing) and other XMP readers never see it.
-EVENT_NAMES = "event-names.json"  # {"version": 1, "libraries": {<library key>: {<event>: <display name>}}}
+EVENT_NAMES = event_names.EVENT_NAMES
 EVENT_NAME_MAX = 64
 
 
 def library_key(roots=None):
-    """Which library a display name belongs to: a hash of its folders (the library, videos, project folders),
-    so two configs sharing one state folder keep their names apart. Never a path in the file."""
-    rs = sorted({os.path.realpath(r) for r in (ROOTS if roots is None else roots)})
-    return hashlib.sha256("\0".join(rs).encode()).hexdigest()[:16]
+    """Which library a display name belongs to (event_names.library_key over ROOTS by default)."""
+    return event_names.library_key(ROOTS if roots is None else roots)
 
 
 def read_event_names(state=None):
-    """The whole file: {library key: {event: display name}}. Missing: {}. Unreadable: None (then never
-    overwritten: a write refuses, so another library's names aren't lost)."""
-    p = os.path.join(state or STATE, EVENT_NAMES)
-    try:
-        with open(p, encoding="utf-8") as f:
-            d = json.load(f)
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError):
-        return None
-    libs = d.get("libraries") if isinstance(d, dict) else None
-    if not isinstance(libs, dict):
-        return None
-    return {k: {e: n for e, n in v.items() if isinstance(e, str) and isinstance(n, str)}
-            for k, v in libs.items() if isinstance(k, str) and isinstance(v, dict)}
+    """The whole file: {library key: {event: display name}}. Missing: {}. Unreadable: None."""
+    return event_names.read_event_names(state or STATE)
 
 
 def load_event_names(state=None, roots=None):
@@ -1092,42 +1021,13 @@ def load_event_names(state=None, roots=None):
 
 
 def save_event_names(names, state=None, roots=None):
-    """Write this library's display names (0600, atomically: a temp file then rename), leaving every other
-    library's as they are."""
-    state = state or STATE
-    libs = read_event_names(state)
-    if libs is None:
-        raise RuntimeError(f"{EVENT_NAMES} in the state folder is unreadable; fix or remove it, then try again")
-    key = library_key(roots)
-    if names:
-        libs[key] = dict(sorted(names.items()))
-    else:
-        libs.pop(key, None)
-    os.makedirs(state, mode=0o700, exist_ok=True)
-    write_private_bytes(os.path.join(state, EVENT_NAMES),
-                        json.dumps({"version": 1, "libraries": libs}, ensure_ascii=False, indent=1).encode())
+    """Write this library's display names, leaving every other library's as they are."""
+    event_names.save_event_names(names, state or STATE, ROOTS if roots is None else roots)
 
 
 def prune_event_names(live, state=None, roots=None):
-    """Drop this library's display names for events not in live (no file of the library is in them any more), so
-    a name you typed never outlives its event, and an event made again later (apply, tag-files, Set event) starts
-    with its default name. Returns the events dropped. An unreadable file is left alone (nothing is written)."""
-    state = state or STATE
-    libs = read_event_names(state)
-    if not libs:
-        return set()
-    key = library_key(roots)
-    mine = libs.get(key) or {}
-    stale = {e for e in mine if e not in live}
-    if stale:
-        names = {e: n for e, n in mine.items() if e not in stale}
-        if names:
-            libs[key] = names
-        else:
-            libs.pop(key)
-        write_private_bytes(os.path.join(state, EVENT_NAMES),
-                            json.dumps({"version": 1, "libraries": libs}, ensure_ascii=False, indent=1).encode())
-    return stale
+    """Drop this library's display names for events not in live; returns the events dropped."""
+    return event_names.prune_event_names(live, state or STATE, ROOTS if roots is None else roots)
 
 
 def check_display_name(name):

@@ -362,10 +362,8 @@ def in_library(path):
 def sidecar_events(x):
     """The events a sidecar puts its file in, as the gallery reads them: its Event| tags, else
     XMP-iptcExt:Event."""
-    import gallery  # lazily: gallery imports this module
-    d = gallery.read_xmp(x)
-    ev = {t[6:] for t in d.get("tags", []) if t and t.startswith("Event|")}
-    return ev or ({d["event"].strip()} if (d.get("event") or "").strip() else set())
+    import sidecar_xmp  # stdlib XML only; never gallery, which imports this module
+    return sidecar_xmp.events(x)
 
 
 def note_events(path):
@@ -419,12 +417,12 @@ def drop_emptied_event_names():
     if not events:
         return
     try:
-        import gallery
-        libs = gallery.read_event_names(STATE)
+        import event_names  # the gallery's store, shared without importing gallery
+        libs = event_names.read_event_names(STATE)
         if libs is None:  # unreadable: never rewritten here, and the user hears why the names stay
             print("event display names not dropped: event-names.json in the state folder could not be read")
             return
-        names = libs.get(gallery.library_key(LIB_ROOTS), {})
+        names = libs.get(event_names.library_key(LIB_ROOTS), {})
         events &= set(names)
         if not events:
             return
@@ -435,7 +433,7 @@ def drop_emptied_event_names():
             return
         gone = events - live
         if gone:
-            gallery.prune_event_names(set(names) - gone, STATE, LIB_ROOTS)
+            event_names.prune_event_names(set(names) - gone, STATE, LIB_ROOTS)
             print(f"event display names dropped: {len(gone)} (no file left in the event)")
     except OSError as e:
         print(f"event display names not dropped ({type(e).__name__}); the gallery drops them when it next starts")

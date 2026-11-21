@@ -319,7 +319,9 @@ page's own handlers and fails when the list leaves one out.
     default. Refused when it looks like another event's slug or display name
     (the same but for case, width, spacing, or a dash or underscore for a
     space). Stored in the state folder's `event-names.json`, never in a
-    sidecar ([configuration.md](configuration.md), `state`). The default is
+    sidecar ([configuration.md](configuration.md), `state`; the store is
+    `media_intake/event_names.py`, which the CLI shares without importing the
+    gallery). The default is
     the slug prettified (`some-trip-2024` shows as "Some trip 2024"), but
     only when nothing else looks like it: beside an event `A b` (another
     tool's `XMP-iptcExt:Event` text), `a-b` stays `a-b`. Every name is put
