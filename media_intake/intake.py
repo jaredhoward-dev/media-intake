@@ -420,7 +420,11 @@ def drop_emptied_event_names():
         return
     try:
         import gallery
-        names = (gallery.read_event_names(STATE) or {}).get(gallery.library_key(LIB_ROOTS), {})
+        libs = gallery.read_event_names(STATE)
+        if libs is None:  # unreadable: never rewritten here, and the user hears why the names stay
+            print("event display names not dropped: event-names.json in the state folder could not be read")
+            return
+        names = libs.get(gallery.library_key(LIB_ROOTS), {})
         events &= set(names)
         if not events:
             return

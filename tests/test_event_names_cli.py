@@ -204,8 +204,9 @@ class EventNamesCLI(Library):
         p = os.path.join(self.state, "event-names.json")
         with open(p, "w") as f:
             f.write("{not json")
-        self.intake("trash", self.hike, "--yes")  # exit 0: the trash itself went through
+        out = self.intake("trash", self.hike, "--yes")  # exit 0: the trash itself went through
         self.assertFalse(os.path.lexists(self.hike))
+        self.assertIn("event display names not dropped: event-names.json in the state folder could not be read", out)
         with open(p) as f:
             self.assertEqual(f.read(), "{not json", "an unreadable file is never overwritten")
 
