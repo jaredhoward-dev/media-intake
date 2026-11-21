@@ -150,6 +150,8 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
 - [x] Bulk edits on a selection: add/remove tags, set event, rotate.
 - [x] Select all in the gallery (header button, Ctrl+A / Cmd+A): every tile shown, a closed
       stack's cover only, the pages loaded so far (docs/gallery.md, "Actions").
+- [x] Select all N matching: every match, pages not loaded too, by id from the server (up to
+      5,000, the most one action takes); Trash and Erase ask with the true count.
 - [x] Thumbnail cache keyed by content and rotation: rotating one copy no longer turns its
       byte-identical twin's thumbnail; copies turned alike share one; trash, forget, erase and
       verify-gone cover every variant (docs/gallery.md, "Thumbnails").

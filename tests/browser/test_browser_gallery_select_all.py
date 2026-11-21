@@ -2,7 +2,7 @@
 """Select all in the gallery, in headless Chromium: the header's Select all button, Ctrl+A and Cmd+A, a
 closed burst stack contributing its cover only, a filter respected, Ctrl+A in a text field left to the
 field, Esc clearing, Trash and Erase keeping their confirmations on a select-all selection, and a grid
-that has loaded only its first page saying how many more match.
+that has loaded only its first page saying how many more match, then Select all N matching taking every match.
 
   .venv-browser/bin/python -I -m unittest discover -s tests/browser -t tests -p test_browser_gallery_select_all.py
 
@@ -154,8 +154,31 @@ class GallerySelectAllBrowserTest(B.BrowserCase):
         self.assertEqual((loaded, total), (240, 256))
         page.keyboard.press("Control+a")
         bar = self.bar(page)
-        B.expect(bar).to_contain_text(re.compile(r"Selected \d+ \(all shown; 16 more match below: scroll to load "
-                                                 r"them, then Select all again; closed stacks: cover only\)"))
+        B.expect(bar).to_contain_text(re.compile(r"Selected \d+ \(all shown; 16 more match below; "
+                                                 r"closed stacks: cover only\)"))
         n = page.locator("[data-item].sel").count()
         self.assertEqual(n, 240 - len(REST))  # every loaded tile but the closed stack's hidden shots
         B.expect(bar).to_contain_text(f"Selected {n} (all shown")
+        # Select all N matching: the true count, every match by id from the server, pages not loaded too
+        match = bar.get_by_role("button", name="Select all 256 matching")
+        B.expect(match).to_be_visible()
+        match.click()
+        everyone = 256 - len(REST)  # the closed stack still gives its cover only
+        B.expect(bar).to_contain_text(f"All {everyone} matching selected (closed stacks: cover only)")
+        B.expect(match).to_be_hidden()
+        self.assertEqual(page.evaluate("() => [sel.size, items.length]"), [everyone, 240])
+        # Trash asks with the true count, and its names reach past the loaded tiles; cancelled
+        page.keyboard.press("t")
+        dlg = page.locator("[data-dialog=confirm]")
+        B.expect(dlg.get_by_role("heading")).to_have_text(f"Trash {everyone} files?")
+        dlg.get_by_role("button", name="Cancel").click()
+        B.expect(dlg).to_be_hidden()
+        # the next page loads already selected, and the line stays
+        page.evaluate("() => scrollTo(0, document.body.scrollHeight)")
+        B.expect(page.locator("[data-item]")).to_have_count(256)
+        B.expect(page.locator("[data-item].sel")).to_have_count(everyone)
+        B.expect(bar).to_contain_text(f"All {everyone} matching selected")
+        page.keyboard.press("Escape")
+        B.expect(bar).to_be_hidden()
+        self.assertEqual(page.evaluate("() => sel.size"), 0)
+        self.assert_originals()

@@ -35,6 +35,17 @@ import recog  # noqa: E402
 PET_MODEL = pets.MODEL  # the gallery reads pets.spec(): its model and its "looks like" threshold (SAME)
 
 
+class NamedHeadsTest(unittest.TestCase):
+    """gallery.named_heads: one Named heading per name_key, the spelling most clusters carry (a capital first on a tie)."""
+
+    def test_headings(self):
+        named = [dict(name=n) for n in ("rex", "Rex", "Bo", "ann", "ann", "Ann", "Mary-Jo", "mary jo")]
+        heads, alias = gallery.named_heads(named)
+        self.assertEqual(heads, {"rex": "Rex", "bo": "Bo", "ann": "ann", "mary jo": "Mary-Jo"})
+        self.assertEqual(alias, {"Rex": ["rex"], "ann": ["Ann"], "Mary-Jo": ["mary jo"]})
+        self.assertEqual(gallery.named_heads([]), ({}, {}))
+
+
 class RecLibrary:
     """A throwaway HOME with a library and a recognition store built through recog's API.
 
@@ -415,6 +426,36 @@ class PeopleApiTest(unittest.TestCase):
         w.more_ann(1)
         self.assertEqual(s.post("/api/undo", dict(undo=r["undo"]))[0], 409)
         self.assertIn("People|Annie", hier(w.ann[0]))
+
+    def test_named_spellings_differing_in_case_are_one_heading(self):
+        """Older stores can hold one name in two spellings ("Ann" and "ann": naming now keeps the existing one).
+        The Named view gives them one heading, the spelling most clusters carry, says which others it holds, and
+        merge-name makes them one name."""
+        w = self.world(video=False)
+        s = self.start(w.env)
+        run = self.rec(s, kind="face")["run"]
+        ann, like, bo = (w.cluster_of(p) for p in (w.ann[0], w.like[0], w.bo[0]))
+        for cl, name in ((ann, "Ann"), (like, "Ann"), (bo, "Bo")):
+            self.assertEqual(self.post(s, "name", dict(kind="face", run=run, cluster=cl, name=name))[0], 200)
+        c = sqlite3.connect(recog.db_path())  # the older data: one cluster named with another case
+        try:
+            c.execute("UPDATE detections SET name='ann' WHERE kind='face' AND cluster=? AND name='Ann'", (like,))
+            c.commit()
+        finally:
+            c.close()
+        named = self.rec(s, kind="face", show="named")
+        self.assertEqual(sorted(d["name"] for d in named["clusters"]), ["Ann", "Bo", "ann"])
+        # one heading per name: every "Ann" or "ann" card under the same heading, next to one another
+        heads = [d["head"] for d in named["clusters"]]
+        self.assertEqual(sorted(heads), ["Ann", "Ann", "Bo"])
+        self.assertEqual(heads[:2], ["Ann", "Ann"])
+        self.assertEqual(named["spans"], {"Ann": 2, "Bo": 1})
+        self.assertEqual(named["alias"], {"Ann": ["ann"]})
+        code, r = self.post(s, "merge-name", dict(kind="face", run=run, name="ann", into="Ann"))
+        self.assertEqual(code, 200, r)
+        named = self.rec(s, kind="face", show="named")
+        self.assertEqual([d["name"] for d in named["clusters"]], ["Ann", "Ann", "Bo"])
+        self.assertEqual(named["alias"], {})
 
     def test_not_here_from_the_large_view_and_the_search_box(self):
         w = self.world(video=False)
