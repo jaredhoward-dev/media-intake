@@ -149,7 +149,8 @@ or a later capability month of its model, below). ffprobe reports both the
 same way for every codec and container (exiftool's tags for them differ by
 container, and a 10-bit test clip is made with ffmpeg anyway), and a library
 whose videos are all dated after 2015 costs no extra call. A file ffprobe can't
-read has no depth or transfer and is judged without them.
+read has no depth or transfer and is judged without them. The depth and transfer
+are not stored in `datecheck.json`; a finding they decide names them in its reason.
 
 **Capabilities a model gained later** (`datecheck.CAPS`, used by the
 `era` check): a model whose firmware added 10-bit or HDR (HLG, PQ) after it

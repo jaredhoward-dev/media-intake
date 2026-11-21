@@ -268,7 +268,7 @@ class GalleryTest(unittest.TestCase):
         self.assertEqual(r.status, 403)
         r, _ = s.req("GET", "/api/list", host=f"evil.example:{s.port}")
         self.assertEqual(r.status, 403)
-        for path in ("/api/facets", "/api/job", "/api/job?since=0", "/api/progress"):  # every API route
+        for path in ("/api/facets", "/api/job", "/api/job?since=0", "/api/progress", "/api/matching"):  # every API route
             r, _ = s.req("GET", path, token=False)
             self.assertEqual(r.status, 403, path)
             r, _ = s.req("GET", path, token=False, headers={"X-Token": "wrong"})
