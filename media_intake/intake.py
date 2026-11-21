@@ -333,12 +333,108 @@ def sidecar(path):
 
 
 def drop_sidecar(path):
-    """Delete path's sidecar (tags, place, labels) when path itself is deleted. Returns 1 if one went."""
+    """Delete path's sidecar (tags, place, labels) when path itself is deleted. Returns 1 if one went.
+    A library file's events are noted first (note_events), so the command can drop the display name of an
+    event this took the last file of."""
     x = sidecar(path)
     if os.path.lexists(x) and not os.path.isdir(x):
+        note_events(path)
         os.remove(x)
         return 1
     return 0
+
+
+# ---------------------------------------------------------------- event display names (docs/gallery.md, Events)
+# The gallery keeps a display name per event in <state>/event-names.json. A name lasts only as long as its event:
+# every CLI path that can take an event's last file (a sidecar deleted, moved out of the library or re-tagged to
+# another event) notes the events that file was in, and main() drops, once the command has run, the names of
+# those no library file is in any more. So an event made again later starts with its default name.
+EMPTIED = set()  # events named by a library sidecar this run deleted, moved out or re-tagged
+
+
+def in_library(path):
+    rp = os.path.realpath(path)
+    if rp.startswith(os.path.realpath(STATE) + os.sep):
+        return False
+    return any(rp.startswith(os.path.realpath(r) + os.sep) for r in LIB_ROOTS)
+
+
+def sidecar_events(x):
+    """The events a sidecar puts its file in, as the gallery reads them: its Event| tags, else
+    XMP-iptcExt:Event."""
+    import gallery  # lazily: gallery imports this module
+    d = gallery.read_xmp(x)
+    ev = {t[6:] for t in d.get("tags", []) if t and t.startswith("Event|")}
+    return ev or ({d["event"].strip()} if (d.get("event") or "").strip() else set())
+
+
+def note_events(path):
+    """(Before path's sidecar is deleted, moved out of the library or rewritten with another event.) Note the
+    events a library file is in, for drop_emptied_event_names."""
+    x = sidecar(path)
+    if os.path.isfile(x) and not os.path.islink(x) and in_library(path):
+        EMPTIED.update(sidecar_events(x))
+
+
+def live_events(events):
+    """The events in events some library file is still in (as the gallery lists files: no dot-folders, no
+    symlinks, media with its <file>.<ext>.xmp), or None when that can't be told: a library folder is not there
+    (an unplugged drive), or a subfolder or link could not be walked. Then no name is dropped."""
+    if not all(os.path.isdir(r) for r in LIB_ROOTS):
+        return None
+    slugs = {e: e.encode() for e in events}
+    plain = all(re.fullmatch(r"[a-z0-9-]+", e) for e in events)  # bytes a sidecar never escapes
+    live, missed = set(), []
+    for root in LIB_ROOTS:
+        for d, dirs, names in os.walk(root, onerror=missed.append, followlinks=False):
+            dirs[:] = [x for x in dirs if not x.startswith(".")]
+            if any(os.path.islink(os.path.join(d, x)) for x in dirs):
+                return None
+            have = set(names)
+            for n in names:
+                media = n[:-4]
+                if not n.endswith(".xmp") or media not in have or os.path.splitext(media)[1].lower() not in IMG | VID:
+                    continue
+                p = os.path.join(d, media)
+                if os.path.islink(p) or not os.path.isfile(p) or not in_library(p):
+                    continue
+                try:
+                    with open(os.path.join(d, n), "rb") as f:
+                        data = f.read()
+                except OSError:
+                    return None
+                if b"Event" not in data or (plain and not any(s in data for s in slugs.values())):
+                    continue
+                live |= sidecar_events(os.path.join(d, n)) & events
+            if missed:
+                return None
+    return live
+
+
+def drop_emptied_event_names():
+    """Drop the display names of the noted events (EMPTIED) that no library file is in now. main() calls it
+    after each library-locked command, still under the lock; a dry run notes nothing. Never fails the command:
+    a name that can't be dropped now is dropped when the gallery next starts."""
+    events, _ = set(EMPTIED), EMPTIED.clear()
+    if not events:
+        return
+    try:
+        import gallery
+        names = (gallery.read_event_names(STATE) or {}).get(gallery.library_key(LIB_ROOTS), {})
+        events &= set(names)
+        if not events:
+            return
+        live = live_events(events)
+        if live is None:
+            print("event display names kept: a library folder or subfolder could not be read "
+                  "(the gallery drops them once it can see every folder)")
+            return
+        gone = events - live
+        if gone:
+            gallery.prune_event_names(set(names) - gone, STATE, LIB_ROOTS)
+            print(f"event display names dropped: {len(gone)} (no file left in the event)")
+    except OSError as e:
+        print(f"event display names not dropped ({type(e).__name__}); the gallery drops them when it next starts")
 
 
 def free_path(dst):
@@ -1283,6 +1379,7 @@ def near_dups(refs, kept, index, batch, spare=(), stats=None):
         shutil.move(p, dst)
         os.chmod(dst, stat.S_IRUSR | stat.S_IWUSR)
         if os.path.isfile(sidecar(p)) and not os.path.islink(sidecar(p)):
+            note_events(p)  # out of the library: it may have been its event's last file
             shutil.move(sidecar(p), sidecar(dst))  # goes with the file; erased with the quarantine
         q[rel] = dict(reasons=["near-duplicate"], sha=s, size=os.path.getsize(dst), dst=p,
                       near_of_sha=hit[2], erased_on=f"{datetime.date.today():%Y-%m-%d}")
@@ -3274,6 +3371,7 @@ def tag_files(items, labels=True, label="tag"):
                 hier.append(f"Source|{s}")
         if event:
             hier.append(f"Event|{event}")
+            note_events(path)  # a new event replaces the old one, which may lose its last file
         t = dict(event=event, date=dates.exif_string(dt) if dt else None)
         if path in gps:
             t["lat"], t["lon"] = gps[path]
@@ -3907,7 +4005,10 @@ def main(argv=None, prog=None):
     import library_lock
     try:
         with library_lock.hold(f"intake.py {a.cmd}", wait=library_lock.cli_wait(), out=sys.stderr):
-            run(a)
+            try:
+                run(a)
+            finally:  # also after an erase that exits 1 (verify-gone found a copy): its deletes have landed
+                drop_emptied_event_names()
     except library_lock.Busy as e:
         print(f"media-intake {a.cmd}: refused: {e}", file=sys.stderr)
         sys.exit(library_lock.EX_TEMPFAIL)

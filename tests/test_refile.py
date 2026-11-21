@@ -525,6 +525,30 @@ class RefileE2E(unittest.TestCase):
         self.run_cli("--yes", env=dict(self.env, TZ="America/New_York"))
         self.assertTrue(os.path.isfile(self.photo_to), "filed by the wall time it was taken: 2024-05")
 
+    def test_refile_and_undo_keep_the_events_display_name(self):
+        """refile moves each file with its sidecar: its event never loses a file, so its display name stays
+        (docs/gallery.md, Events); a trash of its last file afterwards drops it."""
+        os.makedirs(os.path.join(self.home, "Videos/demo-footage/originals"))  # every library folder is there
+        write(intake.sidecar(self.photo), (
+            "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
+            "<rdf:Description xmlns:lr='http://ns.adobe.com/lightroom/1.0/'><lr:hierarchicalSubject><rdf:Bag>"
+            "<rdf:li>Event|ski-trip</rdf:li></rdf:Bag></lr:hierarchicalSubject></rdf:Description></rdf:RDF>"
+            "</x:xmpmeta>").encode())
+        key = subprocess.run([PY, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import intake, gallery; "
+                              "print(gallery.library_key(intake.LIB_ROOTS))", support.PKG],
+                             env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+        self.save("event-names.json", {"version": 1, "libraries": {key: {"ski-trip": "Snow week"}}})
+        self.run_cli("--yes")
+        self.assertTrue(os.path.isfile(intake.sidecar(self.photo_to)))
+        self.assertEqual(self.load("event-names.json")["libraries"], {key: {"ski-trip": "Snow week"}})
+        rid = self.load(refile.LOG)["refiles"][0]["id"]
+        self.run_cli("--undo", rid, "--yes")
+        self.assertEqual(self.load("event-names.json")["libraries"], {key: {"ski-trip": "Snow week"}})
+        r = subprocess.run([PY, "-I", INTAKE, "trash", self.photo, "--yes"], env=self.env, capture_output=True,
+                           text=True, timeout=120, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.load("event-names.json")["libraries"], {})
+
     def test_trash_drops_the_moved_file_from_every_path_record(self):
         """Privacy: refiles.json and the resume records keep no path of a trashed file (old or new)."""
         self.run_cli("--yes")

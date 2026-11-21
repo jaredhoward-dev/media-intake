@@ -353,7 +353,20 @@ page's own handlers and fails when the list leaves one out.
   behind), so the event made again later by any path (`apply`, `tag-files`,
   Set event) shows its default name. Undo bringing an emptied event back
   (Undo of a Set event) brings it back with its default name: set it again.
-  An event emptied while no gallery ran (a CLI `erase` or `trash`) loses its
+  The CLI does the same at the source: `trash`, `erase` (its library copies,
+  its home sweep and the near-duplicates it moves to quarantine), `forget`,
+  `to-records --finish`, `sweep-erased`, and `tag` or `tag-files` giving a
+  file another event each note the events of the library files they delete,
+  move out or re-tag, and once the command has run (under the library lock)
+  drop the names of those no library file is in any more, saying how many
+  (`event display names dropped: N`). Only those events: a name is never
+  dropped for an event the command did not touch. A dry run deletes nothing
+  and drops nothing. When a library folder is not there (an unplugged
+  project drive) or a subfolder or link could not be walked, every name is
+  kept and the command says so. `refile` and `refile --undo` move each file
+  with its sidecar, so no event loses a file and no name changes; nothing
+  brings back a name once dropped. An event emptied some other way (a file
+  deleted by hand, or a CLI run that kept its names as above) loses its
   name when the gallery next starts, but only when every library folder is
   there, no file was left out as flagged (an unmounted drive's events
   aren't gone), and the scan saw every folder: a subfolder it could not
