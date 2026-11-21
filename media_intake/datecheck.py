@@ -13,8 +13,11 @@ GPS or --clock-offset correction, or fix-dates), else what dates.resolve() picks
 The checks (KINDS), each rule in docs/dates.md:
   reset      the date is a clock-reset default (RESETS: a GoPro's 2015-12-31 / 2016-01-01, the 1904, 1970,
              1980 and 2000 epochs, and 2004 / 2005 midnights some older cameras start from)
-  era        the camera or phone model was first sold after the date (ERAS; unknown models skip this)
-  codec      the video format did not exist yet (CODECS: HEVC, VP9, AV1; a HEIC photo is HEVC too)
+  era        the camera or phone model was first sold after the date (ERAS; unknown models skip this), or
+             recorded in 10-bit / HDR, which CAPS says that model only gained later (none sourced yet beyond
+             launch: a 10-bit or HDR file never moves a model's floor on its own)
+  codec      the video format did not exist yet (CODECS: HEVC, VP9, AV1; a HEIC photo is HEVC too; TRANSFERS:
+             HDR PQ and HLG, read with ffprobe only for a video old enough for it to matter)
   sequence   one camera's file numbers (GX010042, IMG_1234, DSC01234, ...) rise with time; a file whose date
              breaks the order of its numbered neighbours gets their bracketing dates as the suggestion
   sources    the date disagrees with GPS time, a date in the file name, a cloud export's date, the camera's
@@ -120,6 +123,16 @@ ERAS = (
 CODECS = {"hvc1": (2013, 4, "HEVC (H.265)"), "hev1": (2013, 4, "HEVC (H.265)"), "vp09": (2013, 6, "VP9"),
           "av01": (2018, 3, "AV1")}
 HEIF_EXT = {".heic", ".heif"}  # a HEIC photo is an HEVC still
+# HDR transfer (ffprobe color_transfer) -> (first year, month, name): a video tagged with one can't predate its
+# standard. Sources: docs/dates.md, "Video format". Bit depth alone has no floor (10-bit H.264 is from 2005).
+TRANSFERS = {"smpte2084": (2014, 8, "HDR PQ (SMPTE ST 2084)"), "arib-std-b67": (2015, 7, "HDR HLG (ARIB STD-B67)")}
+# Capabilities a model gained after it went on sale (firmware), on the family name first_sale() gives:
+# {family: {feature: (year, month, words)}}, features "10bit" (10 or more bits per sample), "hlg", "pq".
+# A file showing the feature can't predate it, so check_era uses the later of the two months. Only rows with a
+# maker source (docs/dates.md, "Device era"); a model or feature not here falls back to its first sale, so a
+# phone that records HDR from launch is never flagged for it. The Osmo Action 4 row is the launch-day firmware
+# (it moves nothing; kept as the sourced record that 10-bit came with v01.01.06.10).
+CAPS = {"DJI Osmo Action 4": {"10bit": (2023, 8, "10-bit HEVC (firmware v01.01.06.10)")}}
 
 # Camera file numbers: (regex on the name, family). GoPro: the recording number, then the chapter.
 SEQ_RX = ((re.compile(r"^G([HX])(\d\d)(\d{4})\.MP4$"), lambda m: ("gopro-g" + m[1].lower(), int(m[3]), int(m[2]))),
@@ -336,9 +349,13 @@ def gather(paths, quick=False, now=None, state=None):
         tags = sx.get("HierarchicalSubject") or []
         tags = tags if isinstance(tags, list) else [tags]
         e = extra.get(ap, {})
+        make, model = " ".join(str(meta.get("Make") or "").split()), " ".join(str(meta.get("Model") or "").split())
+        bits, transfer = None, None
+        if ext in intake.VID and used < format_horizon(make, model):
+            bits, transfer = video_format(ap)
         recs.append(dict(
             path=p, name=os.path.basename(p), ext=ext, video=ext in intake.VID,
-            make=" ".join(str(meta.get("Make") or "").split()), model=" ".join(str(meta.get("Model") or "").split()),
+            make=make, model=model, bits=bits, transfer=transfer,
             device=meta.get("Device") or "", used=used, used_tz=used_tz, used_src=used_src,
             camera=cam.local if cam else None, camera_src=cam.src if cam else None,
             gps=gps.local if gps else None, gps_slack=gslack or datetime.timedelta(0),
@@ -352,6 +369,64 @@ def gather(paths, quick=False, now=None, state=None):
             place=next((str(t)[6:] for t in tags if str(t).startswith("Place|")), None),
             resolved_suspect=bool(resolved and resolved.suspect)))
     return recs
+
+
+def format_horizon(make, model):
+    """The latest date a video's bit depth or HDR transfer could still matter for (the newest TRANSFERS floor,
+    or this model's newest CAPS month): a video dated at or after it is never probed, so check-dates runs
+    ffprobe only on the few videos old enough to be caught by one."""
+    months = [(y, m) for y, m, _ in TRANSFERS.values()]
+    got = first_sale(make, model)
+    if got:
+        months += [c[:2] for c in CAPS.get(got[1], {}).values()]
+    y, m = max(months)
+    return datetime.datetime(y, m, 1)
+
+
+def video_format(path):
+    """(bits per sample or None, colour transfer or None) of the first video stream (ffprobe pix_fmt,
+    bits_per_raw_sample, color_transfer): (10, "arib-std-b67") for a 10-bit HLG clip. (None, None) when it
+    can't be read; an unset or "unknown" transfer is None."""
+    if not shutil.which("ffprobe"):
+        return None, None
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=pix_fmt,bits_per_raw_sample,color_transfer", "-of", "json",
+                            "file:" + os.path.abspath(path)], capture_output=True, text=True, timeout=60)
+        streams = (json.loads(r.stdout or "{}").get("streams") or []) if r.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None, None
+    return parse_format(streams[0] if streams and isinstance(streams[0], dict) else {})
+
+
+def parse_format(s):
+    """(bits, transfer) from one ffprobe stream dict. pix_fmt names the depth (yuv420p10le: 10; yuv420p and
+    nv12: 8); bits_per_raw_sample, when given, wins (ffprobe leaves it out for HEVC)."""
+    bits = None
+    pf = str(s.get("pix_fmt") or "")
+    m = re.search(r"(\d{1,2})(?:le|be)$", pf)  # yuv420p10le, p010le, gray12le
+    if m:
+        bits = int(m.group(1))
+    elif pf:
+        bits = 8
+    raw = s.get("bits_per_raw_sample")
+    if str(raw or "").isdigit() and int(raw) > 0:
+        bits = int(raw)
+    t = str(s.get("color_transfer") or "").strip().lower()
+    return bits, (t if t and t not in ("unknown", "unspecified", "reserved") else None)
+
+
+def features(r):
+    """The CAPS features this record's video shows: "10bit", "hlg", "pq"."""
+    out = set()
+    if (r.get("bits") or 0) >= 10:
+        out.add("10bit")
+    t = r.get("transfer")
+    if t == "arib-std-b67":
+        out.add("hlg")
+    elif t == "smpte2084":
+        out.add("pq")
+    return out
 
 
 # ---------------------------------------------------------------- the checks
@@ -409,15 +484,26 @@ def check_era(r):
     if not got:
         return None
     (y, m), family = got
+    why = None
+    for feat in sorted(features(r)):
+        cap = CAPS.get(family, {}).get(feat)
+        if cap and cap[:2] > (y, m):  # a capability the model gained later: the later month is the floor
+            (y, m), why = cap[:2], cap[2]
     if r["used"] >= datetime.datetime(y, m, 1) - ERA_SLACK:
         return None
     s, src = best_other(r)
+    if why:
+        return finding(r, "era", "high", f"recorded in {why}, which the {family} only had from "
+                                         f"{month_name(y, m)}, but dated {r['used']:%Y-%m-%d}", s, src)
     return finding(r, "era", "high", f"taken with a {family}, first sold in {month_name(y, m)}, but dated "
                                      f"{r['used']:%Y-%m-%d}", s, src)
 
 
 def check_codec(r):
     hit = CODECS.get(r["codec"]) if r["video"] else (CODECS["hvc1"] if r["ext"] in HEIF_EXT else None)
+    hdr = TRANSFERS.get(r.get("transfer") or "") if r["video"] else None
+    if hdr and (not hit or hdr[:2] > hit[:2]):
+        hit = hdr  # the later of the two floors
     if not hit or r["used"] >= datetime.datetime(hit[0], hit[1], 1):
         return None
     s, src = best_other(r)

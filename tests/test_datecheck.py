@@ -10,7 +10,7 @@ from GPS, two copies with other dates, and a flagged file that must never be rea
 `intake.py check-dates` and `fix-dates` (set, shift, neighbours, suggested, like, undo) and checks that only
 sidecars change: every original's bytes stay as they were.
 """
-import datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
+import datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest, unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: E402  (hermetic config)
@@ -23,6 +23,15 @@ import datecheck  # noqa: E402
 import intake  # noqa: E402
 
 HAVE = all(shutil.which(t) for t in ("exiftool", "ffmpeg"))
+HAVE_FF = all(shutil.which(t) for t in ("ffmpeg", "ffprobe"))
+
+
+def x264_10bit():
+    """True when this ffmpeg's libx264 encodes 10-bit (yuv420p10le); some builds are 8-bit only."""
+    if not HAVE_FF:
+        return False
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-h", "encoder=libx264"], capture_output=True, text=True)
+    return "yuv420p10le" in r.stdout
 D = datetime.datetime
 
 
@@ -31,7 +40,7 @@ def rec(**kw):
     r = dict(path="/lib/x.jpg", name="x.jpg", ext=".jpg", video=False, make="", model="", device="",
              used=D(2024, 5, 12, 10, 0), used_tz=None, used_src="sidecar", camera=None, camera_src=None, gps=None,
              gps_slack=datetime.timedelta(0), name_date=None, name_day_only=False, received=False, export=None,
-             dcim=None, mtime=D(2030, 1, 1), size=1, sha=None, plan_src=None, codec="", lat=None, lon=None,
+             dcim=None, mtime=D(2030, 1, 1), size=1, sha=None, plan_src=None, codec="", bits=None, transfer=None, lat=None, lon=None,
              x_lat=None, x_lon=None, place=None, resolved_suspect=False, fixed=False)
     r.update(kw)
     if "name" in kw and "path" not in kw:
@@ -102,6 +111,101 @@ class RulesTest(unittest.TestCase):
         self.assertIsNotNone(datecheck.check_codec(rec(video=True, ext=".mp4", codec="av01", used=D(2017, 1, 1))))
         self.assertIsNone(datecheck.check_codec(rec(video=True, ext=".mp4", codec="avc1", used=D(2005, 1, 1))))
         self.assertIsNotNone(datecheck.check_codec(rec(ext=".heic", used=D(2012, 1, 1))))
+
+    def test_hdr_transfer_floor(self):
+        """An HLG or PQ video can't predate its standard; 10-bit on its own sets no floor."""
+        f = datecheck.check_codec(rec(video=True, ext=".mp4", codec="avc1", transfer="arib-std-b67",
+                                      used=D(2015, 3, 1)))
+        self.assertEqual((f["kind"], f["confidence"]), ("codec", "high"))
+        self.assertIn("HLG", f["reason"])
+        self.assertIn("July 2015", f["reason"])
+        self.assertIsNone(datecheck.check_codec(rec(video=True, ext=".mp4", transfer="arib-std-b67",
+                                                    used=D(2015, 7, 1))))
+        f = datecheck.check_codec(rec(video=True, ext=".mov", codec="hvc1", transfer="smpte2084", used=D(2014, 1, 1)))
+        self.assertIn("PQ", f["reason"])  # the later floor names it: PQ 2014-08 over HEVC 2013-04
+        f = datecheck.check_codec(rec(video=True, ext=".mov", codec="hvc1", transfer="smpte2084", used=D(2012, 1, 1)))
+        self.assertIn("PQ", f["reason"])
+        for t in ("bt709", "smpte170m", None):
+            self.assertIsNone(datecheck.check_codec(rec(video=True, ext=".mp4", transfer=t, used=D(2012, 1, 1))), t)
+        self.assertIsNone(datecheck.check_codec(rec(video=True, ext=".mp4", bits=10, used=D(2008, 1, 1))))
+        self.assertIsNone(datecheck.check_codec(rec(ext=".jpg", transfer="arib-std-b67", used=D(2012, 1, 1))))
+
+    def test_capabilities_never_flag_on_their_own(self):
+        """A 10-bit / HDR file of a model with no later capability row is judged by its first sale only: an
+        iPhone 12 or Pixel 7 records HDR from launch, so its HDR clip dated after the launch is never flagged."""
+        for make, model, used in (("Apple", "iPhone 12 Pro", D(2020, 11, 2)), ("Google", "Pixel 7", D(2022, 10, 20)),
+                                  ("DJI", "Osmo Action 4", D(2023, 7, 15)), ("Sony", "ILCE-7M4", D(2022, 1, 1))):
+            for bits, transfer in ((10, "arib-std-b67"), (10, "smpte2084"), (10, None), (8, None)):
+                r = rec(video=True, ext=".mov", make=make, model=model, used=used, bits=bits, transfer=transfer)
+                self.assertIsNone(datecheck.check_era(r), (model, bits, transfer))
+                self.assertIsNone(datecheck.check_codec(r), (model, bits, transfer))
+        self.assertEqual(datecheck.features(rec(bits=10, transfer="arib-std-b67")), {"10bit", "hlg"})
+        self.assertEqual(datecheck.features(rec(bits=12, transfer="smpte2084")), {"10bit", "pq"})
+        self.assertEqual(datecheck.features(rec(bits=8, transfer="bt709")), set())
+        self.assertEqual(datecheck.features(rec()), set())  # not probed
+
+    def test_capability_gained_later(self):
+        """A capability a model gained by firmware after launch moves its floor, only for a file showing it."""
+        caps = {"GoPro HERO9": {"hlg": (2021, 6, "HDR HLG (test firmware)")}}
+        with unittest.mock.patch.object(datecheck, "CAPS", caps):
+            base = dict(video=True, ext=".mp4", make="GoPro", model="HERO9 Black", used=D(2020, 12, 1))
+            f = datecheck.check_era(rec(transfer="arib-std-b67", bits=10, **base))
+            self.assertEqual((f["kind"], f["confidence"]), ("era", "high"))
+            self.assertIn("HDR HLG (test firmware)", f["reason"])
+            self.assertIn("June 2021", f["reason"])
+            self.assertIsNone(datecheck.check_era(rec(transfer="bt709", **base)))  # SDR: first sale only
+            self.assertIsNone(datecheck.check_era(rec(bits=10, **base)))  # another feature: no row
+            self.assertIsNone(datecheck.check_era(rec(transfer="arib-std-b67", **dict(base, used=D(2021, 4, 1)))))
+            # dated before the first sale too: the first-sale words, the capability's later floor
+            f = datecheck.check_era(rec(transfer="arib-std-b67", **dict(base, used=D(2019, 1, 1))))
+            self.assertIn("HDR HLG", f["reason"])
+            # the probe horizon covers the capability month, so such a file is probed
+            self.assertEqual(datecheck.format_horizon("GoPro", "HERO9 Black"), D(2021, 6, 1))
+        self.assertEqual(datecheck.format_horizon("GoPro", "HERO9 Black"), D(2015, 7, 1))
+        self.assertEqual(datecheck.format_horizon("", ""), D(2015, 7, 1))
+
+    def test_parse_format(self):
+        P = datecheck.parse_format
+        self.assertEqual(P({"pix_fmt": "yuv420p10le", "color_transfer": "arib-std-b67"}), (10, "arib-std-b67"))
+        self.assertEqual(P({"pix_fmt": "p010le", "color_transfer": "smpte2084"}), (10, "smpte2084"))
+        self.assertEqual(P({"pix_fmt": "yuv422p12be"}), (12, None))
+        self.assertEqual(P({"pix_fmt": "yuv420p", "color_transfer": "bt709"}), (8, "bt709"))
+        self.assertEqual(P({"pix_fmt": "nv12", "color_transfer": "unknown"}), (8, None))
+        self.assertEqual(P({"pix_fmt": "yuv420p", "bits_per_raw_sample": "10"}), (10, None))  # raw wins
+        self.assertEqual(P({"bits_per_raw_sample": "N/A"}), (None, None))
+        self.assertEqual(P({}), (None, None))
+
+
+@unittest.skipUnless(HAVE_FF, "ffmpeg and ffprobe are needed")
+class VideoFormatTest(unittest.TestCase):
+    """video_format() on synthetic clips: the bit depth and colour transfer ffprobe reads."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="datecheck-fmt-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def clip(self, name, *args):
+        p = os.path.join(self.dir, name)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=5:duration=0.4",
+                        "-c:v", "libx264", *args, p], check=True)
+        return p
+
+    def test_sdr_8bit(self):
+        self.assertEqual(datecheck.video_format(self.clip("sdr.mp4", "-pix_fmt", "yuv420p")), (8, None))
+
+    @unittest.skipUnless(x264_10bit(), "this ffmpeg's libx264 has no 10-bit (yuv420p10le) output")
+    def test_10bit_hlg(self):
+        # setparams tags the frames themselves: ffmpeg 8 keeps a frame's own colour over -color_trc
+        p = self.clip("hlg.mp4", "-vf", "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc",
+                      "-pix_fmt", "yuv420p10le")
+        self.assertEqual(datecheck.video_format(p), (10, "arib-std-b67"))
+
+    def test_unreadable(self):
+        p = os.path.join(self.dir, "not.mp4")
+        with open(p, "wb") as f:
+            f.write(b"not a video")
+        self.assertEqual(datecheck.video_format(p), (None, None))
+        self.assertEqual(datecheck.video_format(os.path.join(self.dir, "missing.mp4")), (None, None))
 
     def test_sources(self):
         u = D(2021, 3, 1, 10, 15)
