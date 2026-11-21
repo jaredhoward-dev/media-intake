@@ -1195,11 +1195,30 @@ def event_labels(events, names):
 REC_KINDS = {"face": dict(module="people", command="people"), "pet": dict(module="pets", command="pets")}
 WHO_PREFIXES = ("People|", "Pets|")  # the tags recog writes for a name you gave or confirmed
 WHO_KIND = {"People|": "face", "Pets|": "pet"}
+MAX_TARGETS = 5000     # the most items one action (Keep, Trash, Erase, a tag, ...) takes, and Select all N matching selects
 REC_PAGE = 30          # clusters per page of the naming view (paged by cluster number, as social's page was)
 REC_CROPS = 24         # crops shown per cluster, largest first
 REC_WAIT = 8  # seconds a naming action waits for a scan's write before saying it is busy (409)
 REC_IDS_MAX = 5000     # detection ids one POST may name
 REC_PRUNE_EVERY = 60   # seconds between two prunes of the store (refused, trashed, gone files) by the naming view
+
+
+def named_heads(named):
+    """The Named view's headings: spellings of one name that differ only in case, width, spacing or a dash
+    (recog.name_key; older stores could hold "Rex" and "rex", since naming now keeps an existing spelling) are one
+    heading, so they no longer interleave as several. It shows the spelling most clusters carry; on a tie the first
+    in code-point order, which puts a capital first ("Rex" over "rex"). Returns ({name_key: heading}, {heading: [the
+    other spellings]}, the latter only for headings that have any)."""
+    by = collections.defaultdict(collections.Counter)
+    for d in named:
+        by[recog.name_key(d["name"])][d["name"]] += 1
+    heads, alias = {}, {}
+    for k, spell in by.items():
+        h = min(spell, key=lambda s: (-spell[s], s))
+        heads[k] = h
+        if len(spell) > 1:
+            alias[h] = sorted(s for s in spell if s != h)
+    return heads, alias
 
 
 class Rec:
@@ -1380,8 +1399,10 @@ class Rec:
             counts["single"] = sum(1 for d in todo if d["single"])
             out = dict(on=True, kind=kind, kinds=kinds, show=show, run=self.run(c, kind), counts=counts,
                        names=[n for n, _, _ in recog.names(c, kind)], clusters=[], more=False, suggestions=[], q=q)
-            if show == "named":  # how many clusters each name spans: the group heading's count
-                out["spans"] = dict(collections.Counter(d["name"] for d in groups["named"]))
+            heads = {}
+            if show == "named":  # one heading per name (spellings that look alike as one); its cluster count
+                heads, out["alias"] = named_heads(groups["named"])
+                out["spans"] = dict(collections.Counter(heads[recog.name_key(d["name"])] for d in groups["named"]))
             if show == "sugg":
                 by = collections.defaultdict(list)
                 for s in sugg:
@@ -1409,6 +1430,8 @@ class Rec:
                     hints = {}  # numpy missing in this Python: no "looks like" hints
             for d in rest[:lim]:
                 d = dict(d, crops=self.crops_of(c, kind, d["id"]))
+                if heads:
+                    d["head"] = heads[recog.name_key(d["name"])]
                 if d["id"] in hints:
                     d["like"] = [dict(cluster=k, name=n, score=v) for k, n, v in hints[d["id"]]]
                 out["clusters"].append(d)
@@ -2135,7 +2158,9 @@ class App:
                        + it["tags"]).casefold()
         return all(w in hay for w in words)
 
-    def listing(self, f):
+    def listing(self, f, most=500):
+        """One page of the grid (offset, limit up to `most`) for the filters, search and view in f: {total, items,
+        note, ranked} (and junk in Suggested junk)."""
         note, ranked = None, False
         f = {k: v for k, v in f.items() if not k.startswith("_")}
         if f.get("myplace"):  # a place by its id (it survives a rename); an unknown id matches nothing
@@ -2202,7 +2227,7 @@ class App:
                                 "only; the files stay in their folders." if checked else None)
             try:
                 off = max(0, int(f.get("offset") or 0))
-                lim = max(1, min(500, int(f.get("limit") or 200)))
+                lim = max(1, min(most, int(f.get("limit") or 200)))
             except ValueError:
                 off, lim = 0, 200
             info = {}
@@ -2219,6 +2244,20 @@ class App:
         if junk is not None:
             out["junk"] = junk
         return out
+
+    def matching(self, f):
+        """Select all N matching: every item the grid lists for these filters, search and view, in grid order, as
+        {id, n (name), f (flags), fav, b, bc (its burst stack, when stacked)}: what the selection and the Trash
+        and Erase confirmations need for items not loaded yet. Up to MAX_TARGETS, the most one action takes;
+        more than that answers total and too_many, and no items. Never in Suggested junk (Keep and Trash marks there)."""
+        if f.get("view") == "suggest":
+            raise ValueError("Suggested junk has no Select all: mark Keep or Trash there")
+        out = self.listing(dict(f, offset="0", limit=str(MAX_TARGETS)), most=MAX_TARGETS)
+        if out["total"] > MAX_TARGETS:
+            return dict(total=out["total"], items=[], too_many=True, most=MAX_TARGETS)
+        keep = ("id", "n", "f", "fav", "b", "bc")
+        return dict(total=out["total"], items=[{k: r[k] for k in keep if k in r} for r in out["items"]],
+                    too_many=False, most=MAX_TARGETS)
 
     def junk_summary(self, ids, f):
         """Suggested junk's header: how many each Why holds at this floor (the other filters and the search
@@ -2324,7 +2363,7 @@ class App:
             return dict(result=msg, undo=self.remember(dict(kind="date", fix=fid, ids=done)))
 
     def targets(self, ids):
-        if not isinstance(ids, list) or not ids or len(ids) > 5000:
+        if not isinstance(ids, list) or not ids or len(ids) > MAX_TARGETS:
             raise ValueError("no items")
         out = []
         for i in ids:
@@ -3265,6 +3304,12 @@ class Handler(R.Handler):
         elif path == "/api/list":
             app.sync()
             self.json(200, app.listing(f))
+        elif path == "/api/matching":  # Select all N matching: every match's id, beyond the pages loaded
+            app.sync()
+            try:
+                self.json(200, app.matching(f))
+            except ValueError as e:
+                self.json(400, {"error": str(e)})
         elif path == "/api/job":
             try:
                 since = max(0, int(f.get("since") or 0))
@@ -3883,6 +3928,7 @@ body.marqing,body.marqing *{user-select:none;-webkit-user-select:none}
 .fixopt{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:8px 0}.fixopt input:not([type=radio]){flex:1 1 12em;min-width:0;max-width:100%}.fixopt input[type=radio]{height:auto;padding:0;margin:0}
 .fixlist{margin:4px 0 8px;padding-left:1.2em;max-height:9em;overflow:auto;overflow-wrap:anywhere}
 #seln,#sugn{font-weight:650;font-size:14px;margin-right:4px;white-space:nowrap}
+#bmatch{margin-right:6px}
 /* the selection bar is one row: Keep, Trash, Erase, More… (the rest, in a popup above it) and Clear */
 /* the count goes on a line of its own first when the row has no room; the buttons stay one row down to 360 px */
 #selgrp{justify-content:center}#selgrp .sm{display:none}
@@ -4178,7 +4224,7 @@ dl.dt dd{margin:0;word-break:break-word}
  <p id="helpb" class="note" hidden><span class="hshort"><span class="kb">Bursts are stacked; X opens one.</span><span class="tch">Burst stacks: tap ×N to open one.</span></span><span class="hfull">A stack is a burst (shots from one camera a moment apart): its Show all button (×N on a small tile) or the X key opens or closes it; the shots of an open stack share a coloured ring. On a closed stack, selecting and every action (Keep, Trash, Erase, tags, Rotate, Set event, Share) act on the cover shot only; open the stack to act on the others.</span><button type="button" class="link" id="hmore" aria-controls="helpb" aria-expanded="false">more</button><button type="button" id="hgone" aria-label="Dismiss the burst help" title="Dismiss the burst help (this browser stops showing it)">×</button></p>
  <main id="main" aria-busy="true"><div id="list"><div class="state" role="status"><p><span class="spin" aria-hidden="true"></span>Loading your library…</p></div></div><div id="sentinel"></div><div id="plugin" hidden></div></main>
  <div id="actionbar" hidden>
-  <div class="grp" id="selgrp" role="toolbar" aria-label="Selection actions" hidden><span id="seln"></span>
+  <div class="grp" id="selgrp" role="toolbar" aria-label="Selection actions" hidden><span id="seln"></span><button type="button" class="btn" id="bmatch" title="Select every item that matches the view, filters and search, also those not loaded yet" hidden></button>
    <span class="selbtns"><button type="button" class="btn keep" id="bkeep">Keep <kbd>K</kbd></button><button type="button" class="btn trash" id="btrash">Trash <kbd>T</kbd></button><button type="button" class="btn erase" id="berase">Erase <kbd>E</kbd></button>
    <span class="sep"></span>
    <button type="button" class="btn" id="bmore" aria-label="More…" aria-expanded="false" aria-controls="selmore"><span class="lg">More…</span><span class="sm" aria-hidden="true">⋯</span></button>
@@ -4271,7 +4317,7 @@ function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=nu
 const fmt=n=>(+n||0).toLocaleString();
 // per-browser conveniences only (sidebar rail and width, open sections, tile size); the page works without them
 const LS={get(k,d){try{const v=localStorage.getItem("gallery."+k);return v===null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem("gallery."+k,v)}catch(e){}}};
-let view="lib",items=[],total=0,loading=false,done=false,sel=new Set(),last=null,cur=-1,ranked=false,simId=null,simName="",dec={},vi=-1,facets=null,gen=0,lastFocus=null,openB={},allSel=null;
+let view="lib",items=[],total=0,loading=false,done=false,sel=new Set(),last=null,cur=-1,ranked=false,simId=null,simName="",dec={},vi=-1,facets=null,gen=0,lastFocus=null,openB={},allSel=null,matchRows=new Map();
 let F={aimin:"0.7"};
 // Suggested junk's own narrowing (the bar above its grid): Why (a reason) and the vision check's Junk score floor
 const JLINE="0.7",JMINS=[["0.9","0.9 or more"],["0.8","0.8 or more"],[JLINE,"0.7 or more (default)"],["0.5","0.5 or more"],["0.3","0.3 or more"],["0","Any score"]];
@@ -4483,9 +4529,10 @@ function askRenameName(e){const w=RW[e.kind];
   "A name that looks like another one you gave (the same but for case or spacing) is refused: Merge into… makes two names one. Undo is in the message afterwards."],"New name",e.name,
   async()=>{const v=$("#mfield").value,why=recProblem(v);if(why)throw new Error(why);await afterName(await namePost("rename-name",e,{to:v.trim()}),e)},null);$("#mgo").textContent="Rename"}
 function otherNames(e){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===e.kind);return k?k.names.map(x=>x[0]).filter(n=>n!==e.name):[]}
-function askMergeName(e){const w=RW[e.kind],others=otherNames(e);
+// into: the name picked to start with (a heading's "Merge rex into Rex")
+function askMergeName(e,into){const w=RW[e.kind],others=otherNames(e);
  if(!others.length){closeModal();errorToast("There is no other "+w.one.toLowerCase()+" named yet to merge "+e.name+" into.");return}
- const sl=el("select");sl.id="mergeto";others.forEach(n=>{const o=el("option",null,n);o.value=n;sl.append(o)});const lab=el("label",null,"Merge into ");lab.htmlFor="mergeto";const p=el("p","plrad");p.append(lab,sl);
+ const sl=el("select");sl.id="mergeto";others.forEach(n=>{const o=el("option",null,n);o.value=n;sl.append(o)});if(into&&others.includes(into))sl.value=into;const lab=el("label",null,"Merge into ");lab.htmlFor="mergeto";const p=el("p","plrad");p.append(lab,sl);
  confirmBox("Merge "+e.name+" into another name?",["Every "+w.noun+" named "+e.name+" is named the one you pick, and "+e.name+" is gone afterwards: one "+w.one.toLowerCase()+", one tag. Your own tags stay.",p,"Undo is in the message afterwards."],false,
   async()=>{await afterName(await namePost("merge-name",e,{into:sl.value}),e)},"Merge");sl.focus()}
 function askRemoveName(e){const w=RW[e.kind];
@@ -4612,15 +4659,19 @@ function askAnswer(sg,yes,no){const w=RW[rdata.kind],ls=[];
  confirmBox(yes.length?"Confirm "+plural(yes.length,w.noun)+" as "+sg.name+"?":"Reject "+plural(no.length,"suggestion")+" of "+sg.name+"?",ls,false,
   async()=>{await recPost("answer",{confirm:yes,reject:no});delete rmarks[sg.name];renderNames(true)},yes.length?"Confirm":"Reject")}
 // To name: the clusters of two or more, then "Single photos (N)" (one face or pet: one photo, or one frame of a video)
-// Named: one heading per name (a name can span several clusters), with Rename all… and the name menu
+// Named: one heading per name (a name can span several clusters), with Rename all… and the name menu. Spellings that
+// differ only in case or spacing (older data: "Rex" and "rex") are one heading (the server's d.head, named_heads),
+// which says so and offers to merge each other spelling into the one shown
 let rlast=null;
 function nameOfCard(name){return Object.assign({kind:rdata.kind,name,tag:RW[rdata.kind].title+"|"+name,items:0,clusters:(rdata.spans||{})[name]||1,sugg:0},recEntry(rdata.kind,name)||{},{run:rdata.run})}
 function groupHead(name){const h=el("div","rgroup"),n=(rdata.spans||{})[name]||1;h.dataset.name=name;h.setAttribute("role","group");h.setAttribute("aria-label",name);
  h.append(el("h2",null,name),el("span","rsub",plural(n,"cluster")));
  const r=el("button","btn","Rename all…");r.type="button";r.onclick=()=>askRenameName(nameOfCard(name));
  const m=el("button","btn","⋯");m.type="button";m.setAttribute("aria-label",RW.menu+": "+name);m.title=RW.menu;m.setAttribute("aria-haspopup","dialog");m.onclick=()=>nameMenu(nameOfCard(name));
- h.append(r,m);return h}
-function addCards(box,list){const w=RW[rdata.kind];list.forEach(d=>{if(rdata.show==="named"&&d.name!==rlast){rlast=d.name;box.append(groupHead(d.name))}
+ h.append(r,m);
+ ((rdata.alias||{})[name]||[]).forEach(a=>{const p=el("span","rsub","also written "+a),b=el("button","btn","Merge "+a+" into "+name+"…");b.type="button";
+  b.onclick=()=>askMergeName(nameOfCard(a),name);h.append(p,b)});return h}
+function addCards(box,list){const w=RW[rdata.kind];list.forEach(d=>{const hd=d.head||d.name;if(rdata.show==="named"&&hd!==rlast){rlast=hd;box.append(groupHead(hd))}
   if(d.single&&rdata.show==="todo"&&!$("#rsingle")){const h=el("h2","rsingle","Single photos ("+fmt(rdata.counts.single)+")");h.id="rsingle";
   box.append(h,el("p","note",`Each ${w.noun} here was seen once: in one photo, or one frame of a video. Name it, merge it into a name you gave, or mark it ${w.not}.`))}box.append(clusterCard(d))})}
 async function renderNames(keep,after,single,aname){const P=$("#plugin"),g=++rgen;delete P.dataset.ready;closeZoom();
@@ -4714,7 +4765,7 @@ function loadError(e){$("#main").removeAttribute("aria-busy");const why=e.messag
  $("#count").textContent="";
  listState("error","Couldn't load the library",{lines:[why+".","Try again. If it keeps failing, restart media-intake gallery in the terminal and open the new link it prints."],act:{label:"Try again",fn:retryLoad}})}
 let failed=false;  // the last page failed to load: no retry by itself (scrolling would loop), Try again does
-function reset(){gen++;items=[];total=0;done=false;failed=false;cur=-1;last=null;openB={};loadingState();sel.clear();paintSel();more()}
+function reset(){gen++;items=[];total=0;done=false;failed=false;cur=-1;last=null;openB={};matchRows.clear();loadingState();sel.clear();paintSel();more()}
 async function more(){if(loading||done||failed||plugView())return;loading=true;const g=gen;let stale=false;
  try{const j=await api("/api/list?"+qs(Object.assign(filt(),{offset:items.length,limit:240})));
   if(g!==gen)stale=true;else{total=j.total;ranked=j.ranked;const start=items.length;items=items.concat(j.items);done=items.length>=total;
@@ -4735,7 +4786,7 @@ function groupKey(it){if(F.dates&&it.dq&&view==="lib")return it.dq;return ranked
 function render(start){const L=$("#list");let sec=L.lastElementChild,g=sec&&sec.querySelector(".grid"),gk=sec?sec.dataset.k:null;
  for(let n=start;n<items.length;n++){const it=items[n],k=groupKey(it);
   if(k!==gk){sec=el("section");sec.dataset.k=k;sec.append(el("h2","month",ranked?k:monthName(k)));g=el("div","grid");sec.append(g);L.append(sec);gk=k}
-  g.append(tile(it,n))}$("#helpb").hidden=helpGone||!items.some(i=>i.b!=null);allSel=null;paintSel();if(mq)mqFrame()}
+  g.append(tile(it,n))}$("#helpb").hidden=helpGone||!items.some(i=>i.b!=null);if(allSel&&!allSel.all)allSel=null;paintSel();if(mq)mqFrame()}
 /* Bursts (bursts.py, server side): the listed shots of one burst follow one another, the cover (it.bc) first.
    A closed stack shows only its cover; a shot of a closed stack is never selected, shown or stepped to. */
 function hiddenAt(n){const it=items[n];return !!it&&it.b!=null&&!it.bc&&!openB[it.b]}
@@ -4821,7 +4872,9 @@ function paintSel(){const sugOn=view==="sug";$$(".tile").forEach(t=>{const id=+t
   let m=t.querySelector(".mark");if(d){if(!m){m=el("span");t.append(m)}m.className="mark "+d;m.textContent=d==="keep"?"Keep":"Trash"}else if(m)m.remove()});
  const selOn=sel.size>0&&!plugView()&&view!=="sug";$("#selgrp").hidden=!selOn;$("#bfixdate").hidden=navActive()!=="dates";$("#suggrp").hidden=!sugOn;$("#actionbar").hidden=!(selOn||sugOn);if(!selOn&&!$("#selmore").hidden)moreOpen(false);
  document.body.classList.toggle("selecting",sel.size>0);
- $("#seln").textContent=allSel&&allSel.n===sel.size?allSel.text:fmt(sel.size)+" selected";$("#ball").hidden=!canSelectAll();
+ if(!sel.size)allSel=null;$("#seln").textContent=allSel&&allSel.n===sel.size?allSel.text:fmt(sel.size)+" selected";$("#ball").hidden=!canSelectAll();
+ // Select all N matching: offered once every tile shown is selected and more match than the pages loaded
+ const bm=$("#bmatch"),offer=selOn&&!!allSel&&!allSel.all&&allSel.n===sel.size&&total>items.length;bm.hidden=!offer;if(offer)bm.textContent=`Select all ${fmt(total)} matching`;
  // the counts (and Apply) are the listed tiles' marks; marks on items not listed now wait, and the line says so
  const mk=sugMarks(),nk=mk.keep.length,nt=mk.trash.length,away=Object.keys(dec).length-nk-nt;
  $("#sugn").textContent=`${nk} keep / ${nt} trash marked`+(away>0?` (${fmt(away)} more not listed now)`:"");$("#sugapply").disabled=!(nk+nt);
@@ -4834,8 +4887,19 @@ function selIds(){return [...sel]}
 function canSelectAll(){return view!=="sug"&&!plugView()&&items.length>0}
 function selectAll(){if(!canSelectAll())return;let hid=0;items.forEach((it,i)=>{if(hiddenAt(i))hid++;else sel.add(it.id)});
  const left=total-items.length,n=sel.size;
- allSel={n,text:`Selected ${fmt(n)} (all shown`+(left>0?`; ${fmt(left)} more match below: scroll to load them, then Select all again`:"")
+ allSel={n,text:`Selected ${fmt(n)} (all shown`+(left>0?`; ${fmt(left)} more match below`:"")
   +(hid?`; closed stacks: cover only`:"")+")"};paintSel()}
+/* Select all N matching (the bar's button, once every tile shown is selected): every item the view, filters and search
+   match, the pages not loaded yet too, by id from GET /api/matching (the same listing, with the same stacks: a closed
+   stack gives its cover only). Each action then takes them all, up to the server's limit for one action; Trash and
+   Erase ask as always, with the true count and their warnings for every item. A new view, filter or search starts
+   a new selection; tiles loaded later show as selected. */
+async function selectMatching(){if(!canSelectAll())return;const g=gen,bm=$("#bmatch");bm.disabled=true;let j;
+ try{j=await api("/api/matching?"+qs(filt()))}catch(e){bm.disabled=false;refused("Select all",e);return}finally{bm.disabled=false}
+ if(g!==gen)return;  // the grid was reloaded meanwhile: that selection is gone
+ if(j.too_many){errorToast(`${fmt(j.total)} match: one action takes up to ${fmt(j.most)}. Narrow the view, filters or search, then try again.`);return}
+ let hid=0;j.items.forEach(r=>{if(r.b!=null&&!r.bc&&!openB[r.b]){hid++;return}matchRows.set(r.id,r);sel.add(r.id)});total=j.total;
+ const n=sel.size;allSel={n,all:true,text:`All ${fmt(n)} matching selected`+(hid?" (closed stacks: cover only)":"")};paintSel();paintCount()}
 /* Drag to select, with a mouse or a pen (a finger's drag scrolls the page, as ever): a press on the grid's empty
    space or on a tile (not its checkbox or buttons) that moves MQ_MIN px draws a rectangle, and every tile shown that
    it touches is selected (with Shift, Ctrl or Cmd, added to the selection); a closed stack's hidden shots are never
@@ -4888,7 +4952,9 @@ function mqEnd(ok){const m=mq;press=null;mq=null;if(!m)return;if(m.raf)cancelAni
  try{$("#main").releasePointerCapture(m.id)}catch(e){}mqSwallow=true;if(m.g!==gen)return;
  if(!ok){if(m.k){dec=m.decB;lastBy=m.lastByB}else{allSel=null;sel.clear();m.selB.forEach(id=>sel.add(id));last=m.lastB}paintSel();say(m.k?"Marking cancelled.":"Selection put back.");return}
  say(m.k?markWords(m.k,m.r):fmt(sel.size)+" selected")}
-function nameOf(id){const it=items.find(i=>i.id===id);return it?it.n:"#"+id}
+// an item by id: a loaded tile's, else the row Select all N matching fetched (name, flags, favorite)
+function itemOf(id){return items.find(i=>i.id===id)||matchRows.get(id)||null}
+function nameOf(id){const it=itemOf(id);return it?it.n:"#"+id}
 // ---------------------------------------------------------------- actions
 /* Messages: the toast (role=status) fades; one with Undo stays 10 s, longer while the pointer or focus is on it.
    An error goes to #etoast (role=alert, read out at once) and stays until dismissed. No native dialogs. */
@@ -4954,7 +5020,7 @@ function names(ids){const n=ids.map(nameOf);const p=el("p","mnames",n.slice(0,15
 const THUMBS=12;
 function thumbs(ids){const d=el("div","mthumbs");d.setAttribute("aria-hidden","true");ids.slice(0,THUMBS).forEach(id=>{const im=el("img");im.alt="";im.loading="lazy";im.src="/t/"+id;im.title=nameOf(id);im.onerror=()=>im.remove();d.append(im)});
  if(ids.length>THUMBS)d.append(el("span",null,`and ${fmt(ids.length-THUMBS)} more`));return d}
-function warnings(ids){const its=ids.map(id=>items.find(i=>i.id===id)).filter(Boolean),w=[],one=ids.length===1;
+function warnings(ids){const byId=new Map(items.map(i=>[i.id,i])),its=ids.map(id=>byId.get(id)||matchRows.get(id)).filter(Boolean),w=[],one=ids.length===1;
  const u=its.filter(i=>i.f.includes("used")).length;if(u)w.push(one?"!This one was used in a post.":`!${fmt(u)} of these ${u===1?"was":"were"} used in a post.`);
  const k=its.filter(i=>i.f.includes("kept")).length;if(k)w.push(one?"!This one was marked Keep earlier.":`!${fmt(k)} of these ${k===1?"was":"were"} marked Keep earlier.`);
  const fv=its.filter(i=>i.fav).length;if(fv)w.push(one?"!This one is a favorite.":`!${fmt(fv)} of these ${fv===1?"is a favorite":"are favorites"}.`);return w}
@@ -5064,13 +5130,15 @@ function dropItems(ids){const out=new Set(ids.map(String)),gone={has:id=>out.has
  const top=parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hh"))||0;
  let anchor=null;for(const t of document.querySelectorAll("#list .tile")){if(t.hidden||gone.has(t.id.slice(1)))continue;const r=t.getBoundingClientRect();if(r.height&&r.bottom>top){anchor=[t.id,r.top];break}}
  const vid=vi>=0?items[vi].id:null,at=vi>=0?items.slice(0,vi).filter(i=>!gone.has(i.id)).length:-1,first=items.findIndex(i=>gone.has(i.id));
- const left=items.filter(i=>!gone.has(i.id)),n=items.length-left.length;
+ const left=items.filter(i=>!gone.has(i.id)),loadedIds=new Set(items.map(i=>String(i.id)));
+ // gone ones Select all N matching took beyond the pages loaded leave the count as well
+ const n=items.length-left.length+[...out].filter(id=>!loadedIds.has(id)&&matchRows.has(+id)).length;
  // bursts: the count goes down by the shots gone; one left on its own is no burst any more
  const lost={};items.forEach(i=>{if(gone.has(i.id)&&i.b!=null)lost[i.b]=(lost[i.b]||0)+1});
  Object.keys(lost).forEach(b=>{const g=left.filter(i=>String(i.b)===b);if(!g.length)return;const bn=Math.max(g.length,g[0].bn-lost[b]);
   g.forEach(i=>{i.bn=bn;if(bn<2){i.b=null;i.bc=false}});if(bn>=2&&!g.some(i=>i.bc))g[0].bc=true});
  if(loading)gen++;  // a page on its way was asked for at the old offset: asked again
- items=left;total=Math.max(0,total-n);if(junkSeen)junkSeen.unfiltered=Math.max(0,junkSeen.unfiltered-n);cur=-1;last=null;hov=-1;allSel=null;
+ out.forEach(id=>matchRows.delete(+id));items=left;total=Math.max(0,total-n);if(junkSeen)junkSeen.unfiltered=Math.max(0,junkSeen.unfiltered-n);cur=-1;last=null;hov=-1;allSel=null;
  $("#list").replaceChildren();render(0);paintCount();
  if(anchor){const t=$("#"+anchor[0]);if(t)scrollBy(0,t.getBoundingClientRect().top-anchor[1])}
  if(!items.length&&done)emptyState("");else if(!done)more();
@@ -5096,7 +5164,7 @@ function refreshAfter(ids,thumbs,fresh){patchTiles(fresh);if(thumbs)ids.forEach(
 $("#bkeep").onclick=keepSel;$("#btrash").onclick=()=>askTrash(selIds());$("#berase").onclick=()=>askErase(selIds());
 $("#bfav").onclick=()=>doFav(selIds(),true);$("#bunfav").onclick=()=>doFav(selIds(),false);
 $("#btag").onclick=()=>tagAsk("add");$("#buntag").onclick=()=>tagAsk("remove");$("#brot").onclick=()=>rot(selIds(),"cw");
-$("#bshare").title=SHARE_TIP;$("#ball").onclick=selectAll;$("#bevent").onclick=()=>askSetEvent(selIds());$("#bshare").onclick=()=>askShare(selIds());$("#bnone").onclick=()=>{sel.clear();paintSel()};
+$("#bshare").title=SHARE_TIP;$("#ball").onclick=selectAll;$("#bmatch").onclick=selectMatching;$("#bevent").onclick=()=>askSetEvent(selIds());$("#bshare").onclick=()=>askShare(selIds());$("#bnone").onclick=()=>{sel.clear();paintSel()};
 /* More…: the bar's other actions, in a popup above it (a disclosure: its buttons stay buttons). Up / Down move through
    them, Esc or Tab out of it closes it, Esc gives focus back to More…; picking one closes it first. */
 function moreOpen(on,back){$("#selmore").hidden=!on;$("#bmore").setAttribute("aria-expanded",String(on));if(on){const b=moreBtns()[0];if(b)b.focus()}else if(back)$("#bmore").focus()}

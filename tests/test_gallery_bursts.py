@@ -8,7 +8,7 @@ attach_bursts() runs in-process on hand-made items and a throwaway state folder 
 intake would have written (dates with seconds, device, dHash, a camera's burst id). /api/list runs on a
 real gallery server over a throwaway HOME. Sidecars are hand-written XMP, so nothing here needs exiftool.
 """
-import json, os, shutil, sys, tempfile, unittest, urllib.parse
+import json, os, shutil, sys, tempfile, types, unittest, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: E402,F401  (hermetic config; puts media_intake on sys.path)
@@ -225,6 +225,41 @@ class ListingTest(unittest.TestCase):
         rows = self.listing(view="suggest")
         self.assertEqual(sorted(r["n"] for r in rows), ["IMG_0001.jpg", "IMG_0003.jpg"])  # two shots of the burst
         self.assertFalse([r for r in rows if "b" in r])
+
+    def test_matching_lists_every_match_with_its_stack(self):
+        """Select all N matching (GET /api/matching): every item the grid would list, in grid order, beyond any page,
+        with the stack fields the page needs to leave a closed stack's hidden shots out; a filter is respected;
+        Suggested junk is refused."""
+        s = G.Server(self.env)
+        self.servers.append(s)
+        j = s.get("/api/matching")
+        self.assertEqual((j["total"], j["too_many"], j["most"]), (len(TIMELINE), False, gallery.MAX_TARGETS))
+        listed = s.get("/api/list?limit=500")["items"]
+        self.assertEqual([r["id"] for r in j["items"]], [r["id"] for r in listed])
+        rows = {r["id"]: r for r in listed}
+        for r in j["items"]:
+            self.assertEqual(set(r) - {"b", "bc"}, {"id", "n", "f", "fav"}, r)
+            self.assertEqual((r.get("b"), r.get("bc")), (rows[r["id"]].get("b"), rows[r["id"]].get("bc")))
+        self.assertEqual([r["n"] for r in s.get("/api/matching?review=child-in-shot")["items"]], ["IMG_0002.jpg"])
+        r, b = s.req("GET", "/api/matching?view=suggest")
+        self.assertEqual(r.status, 400, b)
+        self.assertIn(b"Suggested junk", b)
+
+
+class MatchingCapTest(unittest.TestCase):
+    """Select all N matching over the most one action takes: the count, too_many, and no ids (no server needed)."""
+
+    def test_over_the_cap_gives_the_count_only(self):
+        seen = []
+
+        def listing(f, most=500):
+            seen.append((f, most))
+            return dict(total=gallery.MAX_TARGETS + 1, items=[dict(id=1, n="a.jpg", f=[], fav=False)] * 3)
+        app = types.SimpleNamespace(listing=listing)
+        j = gallery.App.matching(app, {"q": "beach", "offset": "480"})
+        self.assertEqual(j, dict(total=gallery.MAX_TARGETS + 1, items=[], too_many=True, most=gallery.MAX_TARGETS))
+        # the whole listing from its start, not the page the grid was on
+        self.assertEqual(seen, [(dict(q="beach", offset="0", limit=str(gallery.MAX_TARGETS)), gallery.MAX_TARGETS)])
 
 
 if __name__ == "__main__":
