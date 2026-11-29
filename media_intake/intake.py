@@ -822,10 +822,8 @@ def cmd_apply(a):
         taken = c["left in raw (its quarantine place is taken)"]
         print(f"{plural(len(left), 'file')} left in the batch folder {os.path.abspath(raw)}"
               + (f" ({taken:,} because their quarantine place is taken)" if taken else ""))
-    if c["quarantined"]:
-        print(f"quarantine (you open it, nobody else): xdg-open {os.path.abspath(quar)}")
-    if c["to review"]:
-        print(f"review folder (a glance): xdg-open {os.path.abspath(os.path.join(b, 'review'))}")
+    if c["quarantined"] or c["to review"]:  # the page, not a folder: Keep/Erase/Trash need its buttons
+        print(f"decide on what was set aside (Keep, Erase or Trash): media-intake review {a.batch}")
     gps = [p["dst"] for p in plan if p["action"] == "file" and p["rel"] not in flags
            and os.path.exists(p["dst"]) and has_gps(p["dst"])]
     with open(os.path.join(b, "gps.txt"), "w") as f:
