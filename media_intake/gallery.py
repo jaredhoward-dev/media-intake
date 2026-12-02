@@ -2193,8 +2193,15 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         if f.get("space"):  # Free up space: one section's files, largest first (a search narrows it by words)
             ids, ranked = self.space_ids(f["space"]), True
             words = q.casefold().split()
-            ids = [i for i in ids if self.live(i) and self.text_match(self.items[i], words)]
-            note = SPACE_NOTES.get(f["space"])
+            if q and f.get("qtext"):  # Text in photos narrows it by the words in the photos, as the chip says
+                hits, tnote = self.text_hits(q)
+                hits = set(hits)
+                ids = [i for i in ids if self.live(i) and i in hits]
+                # the index unreadable: say so (it would look like no match), else the section's own note
+                note = SPACE_NOTES.get(f["space"]) if tnote == f"Text in photos: {q}" else tnote
+            else:
+                ids = [i for i in ids if self.live(i) and self.text_match(self.items[i], words)]
+                note = SPACE_NOTES.get(f["space"])
         elif sim not in (None, ""):
             try:
                 si = int(sim)
@@ -3129,9 +3136,9 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
             out["dest"] = self.shown(d)  # a Share this server started: its folder, for a page that re-attached
         return out
 
-    def trash(self, ids, confirm):
-        if confirm is not True:
-            raise ValueError("confirm the trash")
+    def trash_paths(self, ids):
+        """The ids Trash would take (with their Live Photo halves) and their paths, or ValueError before anything
+        starts: a file outside the library, or half of a Live Photo the gallery doesn't know as a pair."""
         with self.lock:
             ids = self.with_live(self.targets(ids))
             paths = [self.items[i]["path"] for i in ids]
@@ -3141,6 +3148,12 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
             live = intake.live_photos.refusals(paths, STATE)  # never one half of a Live Photo alone
             if live:
                 raise ValueError(intake.live_photos.refusal_message(live, "trashing"))
+            return ids, paths
+
+    def trash(self, ids, confirm):
+        if confirm is not True:
+            raise ValueError("confirm the trash")
+        ids, paths = self.trash_paths(ids)
         self.start_job("trash", [["trash", *paths, "--yes"]], ids)
         return f"trashing {self.tiles(ids)}"
 
@@ -3284,27 +3297,40 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         """Suggested junk's Apply: Keep (sidecar, now) then Trash (job). A file marked Trash that is a favorite or
         kept by the time Apply runs (starred or kept since the mark, on this page, another one or in digiKam:
         its sidecar is re-read here) is skipped, never trashed, and the reply says so ("trashed": the ids the
-        job got). Plain Trash (/api/trash) isn't held back: it is asked for item by item and confirmed."""
+        job got). A Live Photo goes as a pair (with_live), so the pair is skipped when either half is a favorite
+        or kept (its short video starred in digiKam, say). Trash that would be refused (not a library file, half
+        a Live Photo) is refused before Keep writes anything: Apply never half-applies. Plain Trash (/api/trash)
+        isn't held back: it is asked for item by item and confirmed."""
         if trash and confirm is not True:
             raise ValueError("confirm the trash")
-        msg, sent = [], []
-        if keep:
-            r = self.keep(keep)
-            msg.append(r["result"] if isinstance(r, dict) else r)  # Apply offers no Undo (it may trash too)
-        if trash:
-            with self.lock:
-                ids = self.targets(trash)
-                self.refresh(ids)
-                skipped = [i for i in ids if self.items[i]["fav"] or self.items[i]["kept"]]
-                sent = [i for i in ids if i not in skipped]
+        msg, sent, skipped = [], [], []
+        with self.lock:  # no star lands between the check and the job (an RLock: keep and trash take it again)
+            if trash:
+                sent, skipped = self.unheld(trash)
                 if sent:
-                    self.trash(sent, confirm)  # under the same lock: no star lands between the check and the job
+                    self.trash_paths(sent)  # refused here, before Keep writes a sidecar
+            if keep:
+                r = self.keep(keep)
+                msg.append(r["result"] if isinstance(r, dict) else r)  # Apply offers no Undo (it may trash too)
+            if trash:
+                sent, skipped = self.unheld(trash)  # Keep may have just kept one marked Trash too
+                if sent:
+                    self.trash(sent, confirm)
                     msg.append(f"Trashing {len(sent)}.")
                 if skipped:
                     msg.append(f"Skipped {len(skipped)}: favorite/kept.")
         if not msg:
             raise ValueError("nothing decided")
         return dict(result=" ".join(msg), trashed=sent)
+
+    def unheld(self, ids):
+        """(sent, skipped) of ids marked Trash: skipped when it, or the other half of its Live Photo, is a favorite
+        or kept now (sidecars re-read)."""
+        ids = self.targets(ids)
+        self.refresh(self.with_live(ids))
+        held = [i for i in ids if any(self.items[j]["fav"] or self.items[j]["kept"] for j in self.with_live([i]))]
+        return [i for i in ids if i not in held], held
+
 
 def view_list(views):
     """Plugin tab dicts, checked: id a slug, title text, script a string."""
