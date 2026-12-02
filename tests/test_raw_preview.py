@@ -60,8 +60,12 @@ class RawPreviewTest(unittest.TestCase):
         os.makedirs(os.path.dirname(self.raw))
         with open(self.raw, "wb") as f:
             f.write(b"II*\x00not really a raw")
-        self.orig = open(self.raw, "rb").read()
+        self.orig = self.read_raw()
         self.sha = intake.sha256(self.raw)
+
+    def read_raw(self):
+        with open(self.raw, "rb") as f:
+            return f.read()
 
     def answer(self, orientation=1, **tags):
         row = {"SourceFile": self.raw, "Orientation": orientation}
@@ -86,7 +90,7 @@ class RawPreviewTest(unittest.TestCase):
             self.assertNotIn(274, im.getexif())  # no orientation left to apply twice
         self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(self.thumbs).st_mode), 0o700)
-        self.assertEqual(open(self.raw, "rb").read(), self.orig)  # the original is only read
+        self.assertEqual(self.read_raw(), self.orig)  # the original is only read
         argv = self.calls()
         self.assertEqual(argv, [["-j", "-b", "-Orientation#", "-PreviewImage", "-JpgFromRaw", "-OtherImage",
                                  os.path.abspath(self.raw)]])
