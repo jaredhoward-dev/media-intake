@@ -56,12 +56,13 @@ def modules():
         for p in cfg["plugin_paths"]:
             if p not in sys.path:
                 sys.path.append(p)  # after the stdlib and the package: a plugin never shadows them
-        _mods = []
+        mods = []
         for name in cfg["plugin_modules"]:
             try:
-                _mods.append(importlib.import_module(name))
+                mods.append(importlib.import_module(name))
             except ImportError as e:
                 raise SystemExit(f"plugin {name}: {e}")
+        _mods = mods  # only once every module loaded: a failed load is tried again, never cached half done
     return _mods
 
 
@@ -93,9 +94,10 @@ def _notify(hook, args):
     """Call hook(*copies of args) on every plugin that defines it; a failure is logged and counted, never raised."""
     try:
         mods = modules()
-    except SystemExit as e:  # a plugin that no longer imports: the files are gone all the same
-        _log(hook, "(loading plugins)", str(e))
-        print(f"plugins not told ({hook}): a plugin could not be loaded; see {ERROR_LOG} in the state folder")
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (missing, a SyntaxError, a raise at import: the files are gone all the same)
+        _log(hook, "(loading plugins)", traceback.format_exc())
+        print(f"plugins not told ({hook}): a plugin could not be loaded ({type(e).__name__}); "
+              f"see {ERROR_LOG} in the state folder")
         return 1
     failed = 0
     for m in mods:

@@ -139,6 +139,15 @@ media-intake to-records --finish --backup-verified --yes                      # 
   One no longer where it was held, and not in the erase log, stays listed
   and is named: a `--finish` stopped midway leaves it in
   `quarantine/records-<date>/`, and erasing that batch finishes it.
+- **Live Photos**: `--finish` refuses, as `forget` and `erase` do, to erase
+  a held original that is one half of an iPhone Live Photo (a still and its
+  short video, both showing the document) while the other half stays in the
+  library, naming that half; nothing is erased. Hand the other half over too
+  (both then finish together), or pass `--split-live-photo` to erase only the
+  half you handed over. The hand-off already names the other half when it
+  copies a library file. A quarantined document is checked against its
+  batch's plan; one handed over before this check existed is not.
+  ([intake.md](intake.md), "Live Photos".)
 - A quarantined document's original on the phone is not deleted by
   `--finish` (the phone is long gone by then): `offload` handles the phone.
 

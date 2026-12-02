@@ -51,8 +51,9 @@ trash and erase decisions, all run these commands, so they call the hooks too.
 
 Each hook is called **once per command**, after every delete has happened,
 never before and never on a dry run (`trash` and `sweep-erased` without
-`--yes`). A plugin that raises (or calls `sys.exit`), or that no longer
-imports, never stops or undoes the delete: the command prints one line naming
+`--yes`). A plugin that raises (or calls `sys.exit`), or that fails to
+load (no longer importable, a syntax error, an error raised at import), never
+stops or undoes the delete: the command prints one line naming
 the plugin and the error's type (never its message, which may name a file),
 writes the traceback to `plugin-errors.log` (0600) in the state folder, and
 goes on. `erase` and `forget` count it in the coverage report's "left" as

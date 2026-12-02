@@ -246,8 +246,10 @@ def quarantine_refusals(plan, q, quar):
 
 def refusal_message(hits, verb, flag=None, whole="Select both halves to delete the Live Photo whole"):
     """One plain message naming each half that would be left behind. whole: how to delete the pair whole."""
-    lines = [f"not {verb} anything: {len(hits)} of these files are half of an iPhone Live Photo "
-             "(a still and its short video):"]
+    n = len(dict.fromkeys(f for f, _ in hits))  # a still a HEIC and a JPG share names two partners: one file
+    lines = [f"not {verb} anything: " + ("1 file named here is half of an iPhone Live Photo" if n == 1 else
+                                         f"{n} files named here are each half of an iPhone Live Photo")
+             + " (a still and its short video):"]
     lines += [f"  {os.path.basename(f)} goes with {y}" for f, y in hits[:20]]
     if len(hits) > 20:
         lines.append(f"  ... and {len(hits) - 20} more")

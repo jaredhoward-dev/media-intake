@@ -582,8 +582,11 @@ def cmd_stage(a):
     workers = CFG["copy_workers"] if a.kind in ("drive", "folder") else 1
     _, failed, resumed = stage_copy.stage_files(files, raw, bdir(a.batch), workers, prog.tick, a.skip_failed)
     gave_up = stage_copy.load_skipped(bdir(a.batch))  # --skip-failed: failed twice, never staged
+    prev = (load(os.path.join(bdir(a.batch), "manifest.json"), {}) or {}).get("files") or {}
     for path, rel in files:
         if rel in failed or rel in gave_up:
+            if rel in prev and os.path.isfile(os.path.join(raw, rel)):  # the verified copy of its earlier version
+                man[rel] = prev[rel]  # stage_copy kept: it stays staged as it was (its old size and source)
             continue
         st = os.stat(path)
         origin = os.path.join(os.path.abspath(a.origin), rel) if a.origin else path
@@ -2599,6 +2602,7 @@ def cmd_to_records(a):
         sys.exit(f"to-records: {plural(len(again), 'file')} already handed to records (to-records --list); "
                  "nothing handed over")
     inbox = records_inbox(create=a.yes)
+    records_live_note(items)
     if not a.yes:
         print(f"dry run: would copy {plural(len(items), 'file')} to the records inbox ({shown_path(inbox)}) and "
               "hold the originals until `media-intake to-records --finish`:")
@@ -2621,7 +2625,7 @@ def cmd_to_records(a):
             sq_path = os.path.join(qroot, it["batch"], "quarantine.json")
             sq = load(sq_path, {}) or {}
             rel = free_rel(hq, hdir, os.path.basename(it["rel"]))
-            hq[rel] = dict(sq[it["rel"]], from_batch=it["batch"])
+            hq[rel] = dict(sq[it["rel"]], from_batch=it["batch"], from_rel=it["rel"])  # from_rel: --finish's Live Photo check
             save(os.path.join(hdir, "quarantine.json"), hq)
             row["rel"] = rel
             rows.append(row)
@@ -2703,6 +2707,7 @@ def records_finish(a):
               + (f"; {len(gone)} originals already erased" if gone else ""))
         save_handoffs([r for r in rows if r not in drop])
         return
+    records_live_guard(due, hdir, getattr(a, "split_live_photo", False))
     a.phone = None
     need_device(a)
     if not a.yes:
@@ -2727,6 +2732,7 @@ def records_finish(a):
             rel = free_rel(q, quar, r["rel"])
             e = dict(hq.get(r["rel"]) or dict(reasons=["owner"], sha=r["sha"], size=r["size"], dst=None))
             e.pop("from_batch", None)
+            e.pop("from_rel", None)
             q[rel] = e
             save(qfile, q)
             os.replace(os.path.join(hdir, r["rel"]), os.path.join(quar, rel))
@@ -2741,6 +2747,46 @@ def records_finish(a):
     a.batch, a.forget_stats, a.forget_paths = batch, stats, lib
     print(f"erasing {plural(len(due), 'held original')} ({why}); the copies in the records inbox stay")
     cmd_erase(a)
+
+
+def records_live_guard(due, hdir, split):
+    """to-records --finish: refuse, as forget and erase do, to erase a held original that is one half of an
+    iPhone Live Photo while its other half (the same document, in motion) stays in the library. A held library
+    file is checked like forget's; a held quarantined one against its batch's plan.json (by the rel recorded at
+    hand-off; one handed over before that was recorded is not checked). Halves both due go together."""
+    lib = [r["path"] for r in due if r["kind"] == "library"]
+    try:
+        hits = live_photos.refusals(lib, STATE)
+        hq = load(os.path.join(hdir, "quarantine.json"), {}) or {}
+        for r in due:
+            e = hq.get(r.get("rel")) if r["kind"] != "library" else None
+            if e and e.get("from_batch") and e.get("from_rel") and BATCH_NAME.match(e["from_batch"]):
+                try:
+                    plan = load(os.path.join(bdir(e["from_batch"]), "plan.json"), [])
+                except ValueError:
+                    plan = None
+                hits += [(os.path.join(hdir, r["rel"]), y)
+                         for _, y in live_photos.quarantine_refusals(plan, {e["from_rel"]: e}, hdir)]
+    except live_photos.Unreadable as e:
+        if not split:
+            sys.exit(f"{e}\nOr pass {SPLIT_LIVE} to go ahead without the check.")
+        print(f"  the Live Photo check was skipped ({SPLIT_LIVE}): a batch plan cannot be read")
+        return
+    going = {os.path.realpath(x) for x in lib}
+    live_split([(f, y) for f, y in hits if os.path.realpath(y) not in going], "erasing", split,
+               "Hand the other half to records too (media-intake to-records FILE), or keep both")
+
+
+def records_live_note(items):
+    """to-records hand-off: name each Live Photo partner a handed library file leaves in the library, since
+    --finish refuses to erase one half alone. Never stops the copy (copying deletes nothing)."""
+    try:
+        hits = live_photos.refusals([it["path"] for it in items if it["kind"] == "library"], STATE)
+    except live_photos.Unreadable:
+        return
+    for f, y in hits:
+        print(f"  {os.path.basename(f)} is half of an iPhone Live Photo; its other half {shown_path(y)} stays in the "
+              "library, and --finish keeps both until you hand it over too (or pass --split-live-photo)")
 
 
 def cmd_offload(a):
@@ -3869,6 +3915,7 @@ def build_parser(prog=None):
     s.add_argument("--yes", action="store_true", help="copy (or with --finish, erase) now; without it a dry run")
     s.add_argument("--no-wipe-free", action="store_true", help="with --finish --drive: skip overwriting the "
                    "backup drive's free space")
+    s.add_argument(SPLIT_LIVE, dest="split_live_photo", action="store_true", help="with --finish: " + h_split_live)
 
     s = cmd("verify-gone", "check that erased files left no copy behind; changes nothing (exit 1 if one is left)",
             "Search your home folder (and the backup drive with --drive) for any copy of what was erased, and\n"
