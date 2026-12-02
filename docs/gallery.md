@@ -211,7 +211,17 @@ works without it).
 opens the list of every key the page handles; Esc, `?` or a click outside
 closes it, and no other key acts while it is open.
 
-- **Grid**: Enter opens the focused tile; Space ticks it (Shift+Space the
+- **Grid** (Library and Suggested junk alike): the grid is one Tab stop; Tab
+  lands on the tile focused last (the first, the first time) and the next Tab
+  leaves the grid. On a tile, ← / → move focus to the previous / next tile
+  shown (across rows and month headings; a closed burst's hidden shots are
+  skipped), ↑ / ↓ to the nearest tile in the row above / below, Home / End
+  to the first / last tile loaded (more load as focus nears the end). The
+  tile's own buttons (checkbox, star, Share, a Suggested junk tile's Keep and
+  Trash) are no Tab stops: the keys below do what they do. The focused tile
+  stays focused as more pages load, when the grid is drawn again, and when
+  tiles leave after a Trash (focus goes to the tile now in its place).
+  Enter opens the focused tile; Space ticks it (Shift+Space the
   range from the last one); Shift-click a range, Ctrl-click one tile; a mouse
   drag selects every tile its rectangle touches (Shift / Ctrl adds; Esc while
   dragging puts the selection back); Ctrl+A / Cmd+A selects every tile shown;
@@ -231,7 +241,9 @@ closes it, and no other key acts while it is open.
   (K keeps and goes to the next, T goes to the next once its Trash has run;
   in Suggested junk K / T mark and go to the next), F favorite / unfavorite,
   R / Shift+R rotate, Esc closes.
-- **Suggested junk**: arrows (and J) move the outline, K / T mark it (as its
+- **Suggested junk**: the outline is the focused tile: the arrows move it as
+  in the grid (and J to the next; with focus elsewhere on the page, the arrows
+  and J still move it, and focus stays where it was), K / T mark it (as its
   Keep and Trash buttons do; with no outline yet, the tile under the pointer,
   or the first tile is outlined and the page says so), Shift+K / Shift+T mark
   the range from the last tile given that mark, Enter opens it. Entering the
@@ -1450,6 +1462,14 @@ Mark all shown as Trash, Clear marks asking, Apply still asking with thumbnails
 and names, marks surviving another view, the page asking before unload, focus
 on the first tile on entering, K / T with no outline, and the large view's K /
 T marking and stepping on).
+`tests/browser/test_browser_gallery_keyboard.py`: the grid's one keyboard
+model, in Library and Suggested junk: one Tab stop (no button on a tile is
+one), ← / → and ↑ / ↓ by row across a month heading, Home / End, Enter and
+Space as before, focus and the stop kept through a reload of the grid, a
+focused tile leaving (and a dialog closing after it left), and Suggested
+junk's outline being the focused tile (K and J moving both on; with focus
+elsewhere, the arrows moving the outline only). `tests/test_gallery_keyboard.py`
+reads the same from the page's code and checks the page's script parses.
 `tests/browser/test_browser_gallery_bursts.py` does it on the page: the
 cover, badge and X, `x` and `X` with focus back on the cover, a near-copy
 never stacked, a closed stack's range selection and Keep reaching only the
