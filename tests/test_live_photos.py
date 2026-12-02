@@ -199,6 +199,37 @@ class GuardTest(Home):
         self.assertTrue(os.path.exists(heic) and os.path.exists(mov))
 
 
+class GalleryGuardTest(Home):
+    """The gallery's Trash and Erase refuse one half before a job starts (no server is started here)."""
+
+    def run_action(self, name, paths, confirm):
+        import threading, types
+        import unittest.mock as mock
+        import gallery
+        started = []
+        fake = types.SimpleNamespace(lock=threading.RLock(), items=[dict(path=p) for p in paths], drive=None,
+                                     targets=lambda ids: list(ids), start_job=lambda *a: started.append(a))
+        with mock.patch.object(gallery, "STATE", self.state), mock.patch.object(gallery, "ROOTS", [self.lib]), \
+                mock.patch.object(gallery.intake, "LIB_ROOTS", [self.lib]), \
+                mock.patch.object(gallery.intake, "STATE", self.state):
+            try:
+                getattr(gallery.App, name)(fake, list(range(len(paths))), confirm)
+            except ValueError as e:
+                return str(e), started
+        return None, started
+
+    def test_trash_and_erase_of_one_half_never_start_a_job(self):
+        heic, mov, other = self.pair_plan()
+        for name, confirm in (("trash", True), ("erase", "ERASE")):
+            with self.subTest(name):
+                err, started = self.run_action(name, [heic], confirm)
+                self.assertIn(mov, err or "")
+                self.assertEqual(started, [])
+                err, started = self.run_action(name, [heic, mov, other], confirm)
+                self.assertIsNone(err)
+                self.assertEqual(len(started), 1)
+
+
 class PlanTest(Home):
     def test_plan_records_live_pair_and_content_id(self):
         """A JPG and its MOV, one stem, 1 s apart: plan.json pairs them (the name-and-clock fallback, as a
