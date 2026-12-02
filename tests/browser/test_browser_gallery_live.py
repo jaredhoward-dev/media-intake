@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""The gallery's Live Photo guard in headless Chromium: Trash or Erase of one half of an iPhone Live Photo
-(the still or its MOV) is refused in the confirm dialog, naming the other half, and starts no job; both
-halves selected get the usual confirm dialog (cancelled here, so nothing is deleted).
+"""The gallery's Live Photos in headless Chromium: a pair is one tile, the still's (data-live="1", a Live badge;
+the MOV is no tile of its own). Trash and Erase on it confirm with the line saying its short video goes too
+(p.livenote), cancelled here, so nothing is deleted; the large view's Play Live (#vlive) asks for the MOV. The
+guard's refusal is reachable only when the gallery doesn't know the pair: here, the MOV moved out of the library
+(the plan still names it), so Trash or Erase of the still is refused in the confirm dialog, naming the MOV and
+saying it is outside the library, and no job starts.
 
   .venv-browser/bin/python -I -m unittest discover -s tests/browser -t tests -p test_browser_gallery_live.py
 
@@ -10,11 +13,11 @@ personal footage, each where intake files it, plus the plan.json intake would ha
 row naming the other as its live_pair (as tests/test_live_photos.py's pair_plan does). A lone JPG beside
 them is no Live Photo. The guard is live_photos.refusals() inside gallery.py's trash() and erase(); the
 real intake.py would run the job, but none must start. Hooks: as tests/browser/test_browser_gallery_dialogs.py
-(the confirm dialog [data-dialog=confirm], its refusal in its <pre>, data-job set once a job starts).
+(the confirm dialog [data-dialog=confirm], its refusal in its <pre>, data-job set once a job starts), the tile's
+data-live, p.livenote, #vlive (data-live: the MOV's id).
 
-Today a pair shows as two tiles; pick() is the one place that selects halves, so a one-tile Live display
-only changes that helper. Every test also fails on a native dialog or an uncaught page error, and checks
-that the originals are unchanged.
+pick() is the one place that selects tiles. Every test also fails on a native dialog or an uncaught page error,
+and checks that the originals are unchanged.
 """
 import glob, os, re, shutil, sys, tempfile
 
@@ -62,9 +65,18 @@ class GalleryLivePhotoBrowserTest(B.BrowserCase):
         mov.update(live_pair=still["rel"], content_id=CID)
         lone.update(live_pair=None, content_id=None)
         b = os.path.join(self.state, "batches", "b1")
-        os.makedirs(b)
+        os.makedirs(b, exist_ok=True)
         with open(os.path.join(b, "plan.json"), "w") as f:
             __import__("json").dump([still, mov, lone], f)
+
+    def move_mov_out(self):
+        """The MOV moved out of the library (a folder the gallery doesn't show); the plan names it there, so the
+        guard still pairs it, but the gallery's scan doesn't: the still is a plain tile."""
+        out = os.path.join(self.home, "elsewhere", MOV)
+        os.makedirs(os.path.dirname(out))
+        os.replace(self.path[MOV], out)
+        self.path[MOV] = out
+        self.live_plan()
 
     def page(self):
         s = G.Server(self.env)
@@ -79,12 +91,11 @@ class GalleryLivePhotoBrowserTest(B.BrowserCase):
         return page
 
     # ------------------------------------------------------------ hooks
-    def pick(self, page, *halves):
-        """Select the named halves of the pair (and any other file named). Today each half is its own tile with
-        its own checkbox; when a Live Photo shows as one tile, this is the helper to change."""
-        for n in halves:
+    def pick(self, page, *names):
+        """Select the named tiles: a Live Photo is one tile, the still's."""
+        for n in names:
             page.get_by_role("checkbox", name=f"select {n}", exact=True).click()
-        B.expect(self.bar(page)).to_contain_text(f"{len(halves)} selected")
+        B.expect(self.bar(page)).to_contain_text(f"{len(names)} selected")
 
     def bar(self, page):
         return page.get_by_role("toolbar", name="Selection actions")
@@ -101,78 +112,102 @@ class GalleryLivePhotoBrowserTest(B.BrowserCase):
             self.assertTrue(os.path.isfile(p), n)
             self.assertEqual(G.sha(p), self.orig[n], n)
 
-    def refused(self, page, path, go, half, partner, verb):
+    def refused(self, page, path, go, verb):
         """Click the dialog's go button and check the refusal: a 400 from path, its words in the dialog's <pre>
-        naming the partner, the dialog still open with its button usable again, and no job."""
+        naming the MOV where it is now and saying it is outside the library (Select both halves can't be done
+        here), the dialog still open with its button usable again, and no job."""
         dlg = self.dlg(page)
         with page.expect_response(lambda r: r.url.endswith(path)) as resp:
             go.click()
         self.assertEqual(resp.value.status, 400)
         out = dlg.locator("pre")
         B.expect(out).to_be_visible()
-        B.expect(out).to_contain_text(f"Refused: not {verb} anything:")
-        B.expect(out).to_contain_text("half of an iPhone Live Photo")
-        B.expect(out).to_contain_text(f"{half} goes with {self.path[partner]}")
-        B.expect(out).to_contain_text("Select both halves to delete the Live Photo whole.")
+        B.expect(out).to_contain_text(f"not {verb} anything")
+        B.expect(out).to_contain_text(f"{STILL} goes with {self.path[MOV]}")
+        B.expect(out).to_contain_text("not in the gallery's library")
+        B.expect(out).not_to_contain_text("Select both halves")
         B.expect(dlg).to_be_visible()
         B.expect(go).to_be_enabled()
         self.assert_no_job(page)
         dlg.get_by_role("button", name="Cancel").click()
         B.expect(dlg).to_be_hidden()
         self.assert_no_job(page)
-        for n in self.path:  # every tile still there
+        for n in (STILL, LONE):  # every tile still there
             B.expect(page.locator(f'[data-item="{n}"]')).to_have_count(1)
 
-    # ------------------------------------------------------------ one half: refused
-    def test_trash_of_the_still_alone_is_refused_naming_the_mov(self):
+    # ------------------------------------------------------------ one tile per pair
+    def test_a_pair_is_one_tile_with_the_live_badge(self):
         page = self.page()
+        B.expect(page.locator(f'#list [data-item="{STILL}"]')).to_have_attribute("data-live", "1")
+        B.expect(page.locator(f'#list [data-item="{MOV}"]')).to_have_count(0)
+        B.expect(page.locator(f'#list [data-item="{LONE}"]')).not_to_have_attribute("data-live", "1")
+
+    def test_trash_and_erase_of_the_tile_say_the_video_goes_too(self):
+        page = self.page()
+        dlg = self.dlg(page)
         self.pick(page, STILL)
-        page.keyboard.press("t")
-        dlg = self.dlg(page)
-        B.expect(dlg.get_by_role("heading")).to_have_text("Trash 1 file?")
-        self.refused(page, "/api/trash", dlg.get_by_role("button", name="Trash 1 file"), STILL, MOV, "trashing")
-
-    def test_erase_of_the_mov_alone_is_refused_naming_the_still(self):
-        page = self.page()
-        self.pick(page, MOV)
-        page.keyboard.press("e")
-        dlg = self.dlg(page)
-        B.expect(dlg.get_by_role("heading")).to_have_text("Erase 1 file everywhere?")
-        dlg.get_by_role("textbox", name="Type ERASE").fill("ERASE")
-        self.refused(page, "/api/erase", dlg.get_by_role("button", name="Erase 1 file"), MOV, STILL, "erasing")
-
-    def test_one_half_with_another_file_is_refused_too(self):
-        """A lone photo in the selection doesn't let the half through: nothing of the three goes."""
-        page = self.page()
-        self.pick(page, LONE, MOV)
-        page.keyboard.press("t")
-        dlg = self.dlg(page)
-        self.refused(page, "/api/trash", dlg.get_by_role("button", name="Trash 2 files"), MOV, STILL, "trashing")
-        B.expect(dlg.locator("pre")).not_to_contain_text(LONE)
-
-    # ------------------------------------------------------------ both halves: the usual dialog
-    def test_both_halves_get_the_usual_confirm_dialogs(self):
-        page = self.page()
-        dlg = self.dlg(page)
-        self.pick(page, STILL, MOV)
-        for key, title, go, needs_type in (("t", "Trash 2 files?", "Trash 2 files", False),
-                                           ("e", "Erase 2 files everywhere?", "Erase 2 files", True)):
+        for key, title, go, needs_type in (("t", "Trash 1 file?", "Trash 1 file", False),
+                                           ("e", "Erase 1 file everywhere?", "Erase 1 file", True)):
             with self.subTest(action=title):
                 page.keyboard.press(key)
                 B.expect(dlg).to_be_visible()
                 B.expect(dlg.get_by_role("heading")).to_have_text(title)
                 B.expect(dlg.locator(".mnames")).to_contain_text(STILL)
-                B.expect(dlg.locator(".mnames")).to_contain_text(MOV)
+                B.expect(dlg.locator("p.livenote")).to_have_text("It is a Live Photo: its short video goes with it.")
                 button = dlg.get_by_role("button", name=go)
                 if needs_type:
                     B.expect(button).to_be_disabled()
-                    B.expect(dlg).to_contain_text("Type ERASE in capital letters to confirm")
                 else:
                     B.expect(button).to_be_enabled()
                 B.expect(dlg.locator("pre")).to_be_hidden()  # no refusal shown
-                B.expect(dlg).not_to_contain_text("Live Photo")
                 dlg.get_by_role("button", name="Cancel").click()
                 B.expect(dlg).to_be_hidden()
-                B.expect(self.bar(page)).to_contain_text("2 selected")  # Cancel keeps the selection
+                B.expect(self.bar(page)).to_contain_text("1 selected")  # Cancel keeps the selection
         self.assertFalse([u for u in self.posts if re.search(r"/api/(trash|erase)$", u)], self.posts)
+        self.assert_no_job(page)  # both files, the still and its MOV, untouched
+
+    def test_a_lone_photo_with_the_pair_counts_the_pair_once(self):
+        page = self.page()
+        dlg = self.dlg(page)
+        self.pick(page, STILL, LONE)
+        page.keyboard.press("t")
+        B.expect(dlg.get_by_role("heading")).to_have_text("Trash 2 files?")
+        B.expect(dlg.locator("p.livenote")).to_have_text("1 of these is a Live Photo: the short video of each goes with it.")
+        dlg.get_by_role("button", name="Cancel").click()
         self.assert_no_job(page)
+
+    def test_play_live_asks_for_the_mov(self):
+        page = self.page()
+        page.locator(f'#list [data-item="{STILL}"]').focus()
+        page.keyboard.press("Enter")
+        b = page.locator("#vlive")
+        B.expect(b).to_be_visible()
+        B.expect(b).to_have_text("Play Live")
+        mid = b.get_attribute("data-live")
+        with page.expect_request(lambda r: r.url.endswith(f"/m/{mid}")):
+            b.click()  # whether this Chromium decodes H.264 or not, the MOV is what it fetches
+        self.assert_no_job(page)
+
+    # ------------------------------------------------------------ the gallery doesn't know the pair: refused
+    def test_trash_of_the_still_is_refused_with_the_mov_outside_the_library(self):
+        self.move_mov_out()
+        page = self.page()
+        B.expect(page.locator(f'#list [data-item="{STILL}"]')).not_to_have_attribute("data-live", "1")
+        self.pick(page, STILL)
+        page.keyboard.press("t")
+        dlg = self.dlg(page)
+        B.expect(dlg.get_by_role("heading")).to_have_text("Trash 1 file?")
+        self.refused(page, "/api/trash", dlg.get_by_role("button", name="Trash 1 file"), "trashing")
+
+    def test_erase_with_another_file_is_refused_too(self):
+        """A lone photo in the selection doesn't let the half through: nothing of the two goes."""
+        self.move_mov_out()
+        page = self.page()
+        self.pick(page, LONE, STILL)
+        page.keyboard.press("e")
+        dlg = self.dlg(page)
+        B.expect(dlg.get_by_role("heading")).to_have_text("Erase 2 files everywhere?")
+        dlg.get_by_role("textbox", name="Type ERASE").fill("ERASE")
+        self.refused(page, "/api/erase", dlg.get_by_role("button", name="Erase 2 files"), "erasing")
+        B.expect(dlg.locator("pre")).not_to_contain_text(LONE)
+
