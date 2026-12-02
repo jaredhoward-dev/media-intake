@@ -131,6 +131,9 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   month heading sticks under the header and sits above the checkboxes of the
   tiles scrolling beneath it (each tile is its own stacking context).
   Suggested junk shows two columns, Keep and Trash inside each tile.
+- **Live Photos**: Trash or Erase of one half of an iPhone Live Photo (the
+  still or its MOV) while the other half stays is refused, naming the other
+  half; select both ([intake.md](intake.md), "Live Photos").
 - **Selection bar**: **Keep**, **Trash**, **Erase**, **More…** and **Clear**
   (Esc) on one row, down to a 360 px phone, with the count beside them or on a
   line above when there is no room. A narrow bar drops the key hints, and a

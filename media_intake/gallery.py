@@ -3060,6 +3060,9 @@ class App:
             bad = [p for p in paths if not intake.trash_allowed(p) or under_state(p)]
             if bad:
                 raise ValueError(f"{len(bad)} items are not library files")
+            live = intake.live_photos.refusals(paths, STATE)  # never one half of a Live Photo alone
+            if live:
+                raise ValueError(intake.live_photos.refusal_message(live, "trashing"))
         self.start_job("trash", [["trash", *paths, "--yes"]], ids)
         return f"trashing {len(ids)}"
 
@@ -3074,6 +3077,9 @@ class App:
                    or not any(os.path.realpath(p).startswith(r) for r in roots)]
             if bad:
                 raise ValueError(f"{len(bad)} items are not library files")
+            live = intake.live_photos.refusals(paths, STATE)
+            if live:
+                raise ValueError(intake.live_photos.refusal_message(live, "erasing"))
         args = ["forget", *paths, "--yes"] + (["--drive", self.drive] if self.drive else [])
         self.start_job("erase", [args], ids)
         return f"erasing {len(ids)} everywhere"
