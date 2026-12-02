@@ -1499,7 +1499,9 @@ inside the padding, one point centred, the 180th meridian), clusters and their b
 exactly its dot's points, across 180 too, never a point's own coordinate), the `bbox` parser and test,
 the graticule's step and labels, `App.map_data` and `App.matches` on synthetic items (gone and
 GPS-less items left out, `bbox` narrowing with another filter), the CSP, and a page with no external URL
-or tile template.
+or tile template. `tests/browser/test_browser_gallery_map.py` runs it in Chromium: a dot per cluster of
+items with GPS and the count without, a dot (click or Enter) opening the grid on its items with a Map chip
+and title, the chip or Library going back, and no request leaving 127.0.0.1.
 
 `python3 -I -m unittest discover -s tests -p test_gallery_people.py`: People & Pets on a
 synthetic recognition store built through recog's API with a mock detector
@@ -1569,7 +1571,7 @@ file left dropped, the space filter combined with Kind, an unknown section listi
 changing no file.
 `tests/browser/test_browser_gallery_space.py` runs the page in Chromium: every section with its size, each
 list opening the grid with its chip in size order, the chip (or Clear filters) going back to Library,
-Suggested junk's button, the commands and no button for review folders and the cache, and no POST.
+Library or Suggested junk in the sidebar leaving the list without its filter, Suggested junk's button, the commands and no button for review folders and the cache, and no POST.
 
 `tests/test_gallery_dates.py`: Dates to check over the real check-dates' report (the sidebar count, the
 groups in order, each tile's suggestion, `dates=<kind>`), Fix date by the suggestion, a set date and a shift
@@ -1617,7 +1619,9 @@ root, a broken plan), one tile with `lp` and the MOV out of the listing,
 the Videos filter, a search and the sidebar counts, the MOV back as a plain
 tile once its still is gone, Play Live's `live_detail`, and Trash, Erase,
 Share and Keep of the still taking the MOV (a MOV already gone not added)
-with the pair counted once.
+with the pair counted once. `tests/test_gallery_decide_live.py`: Suggested junk's Apply taking a still's
+MOV, skipping a pair whose MOV is kept or a favorite, refusing before Keep writes anything; the gallery's
+refusal words (the other half outside the library); Text in photos narrowing a Free up space list.
 `tests/test_gallery_bursts.py`: which files stack (planned shots in time
 order, a camera burst id over the clock, a near-copy of the same second, a
 copy from another device, an unplanned file without a marker and a video

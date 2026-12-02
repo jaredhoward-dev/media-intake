@@ -141,9 +141,12 @@ close the PR.
   burst stacks: the cover and its count badge, X and `x` to open and close
   with focus back on the cover, a closed stack's selection and Keep acting on
   the cover only, the large view stepping over hidden shots, and a near-copy
-  from the same second never stacked. `test_browser_gallery_live.py` runs the
-  Live Photo guard: Trash or Erase of one half refused in the dialog, naming
-  the other half, with no job started; both halves get the usual dialog.
+  from the same second never stacked. `test_browser_gallery_live.py` runs
+  Live Photos: one tile per pair, Trash and Erase on it with the line that
+  its video goes too, Play Live fetching the MOV, and (the MOV moved out of
+  the library) the guard's refusal in the dialog with no job started.
+  `test_browser_gallery_map.py` runs the Map: dots, a dot's items with a
+  chip, back to the library, and nothing fetched off 127.0.0.1.
   `test_browser_gallery_select_all.py`
   runs Select all: the button, Ctrl+A and Cmd+A, a closed stack adding its
   cover only, a filter respected, Ctrl+A in a text field left alone, Esc
