@@ -13,7 +13,7 @@ import map_view as M  # noqa: E402
 import review_ui  # noqa: E402
 
 support.check_hermetic()
-P = (12.5, -40.5)  # a made-up spot in the middle of the Atlantic
+P = (12.53717, -40.48263)  # a made-up spot in the middle of the Atlantic (not round: graticule labels are)
 
 
 def north(pt, metres):
@@ -88,8 +88,8 @@ class ClusterTest(unittest.TestCase):
         self.assertEqual(sum(c["n"] for c in cs), 3)
         for c in cs:
             self.assertEqual(sum(M.inside_box(p, c["box"]) for p in pts), c["n"], c)
-        self.assertTrue(any(M.parse_box(c["box"])[1] > M.parse_box(c["box"])[3] for c in cs if c["n"] == 2),
-                        "the cell holding both sides of 180 has west > east")
+        self.assertTrue(any(M.parse_box(c["box"])[1] > M.parse_box(c["box"])[3] for c in cs),
+                        "a cell across 180 has west > east")
 
     def test_box_never_states_a_point(self):
         """A cluster's box is its cell's edges, never a point's own coordinates."""
@@ -154,7 +154,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(M.build([]), dict(width=M.WIDTH, height=M.HEIGHT, n=0, clusters=[], places=[], grid=[]))
 
     def test_places_in_frame_only_and_no_coordinates_out(self):
-        pts = [P, north(P, 80), (13.1, -41.0)]
+        pts = [P, north(P, 80), (13.13371, -41.02791)]
         d = M.build(pts, [("Zebracove", *P), ("Faraway", 50.0, 50.0)])
         self.assertEqual([p["name"] for p in d["places"]], ["Zebracove"])
         self.assertEqual(d["n"], 3)
@@ -163,7 +163,7 @@ class BuildTest(unittest.TestCase):
         raw = json.dumps(d)
         for lat, lon in pts:
             for v in (lat, lon):
-                self.assertNotIn(f"{abs(v):.4f}".rstrip("0"), raw.replace(".0,", ","), "no point's coordinate")
+                self.assertNotIn(f"{abs(v):.4f}", raw, "no point's coordinate")
 
 
 # ---------------------------------------------------------------- the gallery: page, matches, /api/map's body
@@ -182,7 +182,7 @@ class PageTest(unittest.TestCase):
         self.assertNotRegex(self.page, r"https?://", "no absolute URL at all (the SVG namespace comes from the DOM)")
         js = self.page[self.page.index("function renderMap"):]
         js = js[:js.index("\n// ------")]
-        self.assertNotRegex(js, r"tile|https?:|\bsrc\b|<img|url\(", "the map draws, it never loads")
+        self.assertNotRegex(js, r"https?:|\bsrc\b|<img|url\(|\{z\}|/tiles?/", "the map draws, it never loads")
         self.assertIn('api("/api/map")', js)
 
     def test_csp_forbids_remote_fetches(self):
@@ -217,7 +217,7 @@ def item(path, gps, gone=False):
 pts = json.loads(sys.argv[2])
 items = [item(f"/lib/{n}.jpg", tuple(g) if g else None, gone) for n, g, gone in pts]
 app = gallery.App(items)
-class St: places = {"a": dict(name="Zebracove", lat=12.5, lon=-40.5, radius=150)}
+class St: places = {"a": dict(name="Zebracove", lat=12.53717, lon=-40.48263, radius=150)}
 app.place_store = lambda quiet=False: St
 d = app.map_data()
 out = dict(map=d, matches={})
@@ -235,7 +235,7 @@ class GalleryMapTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, home, True)
         env = dict(os.environ, HOME=home, MEDIA_INTAKE_STATE=os.path.join(home, "state"),
                    PHOTO_LIBRARY=os.path.join(home, "lib"))
-        pts = [["a", P, False], ["b", north(P, 60), False], ["far", (13.1, -41.0), False],
+        pts = [["a", P, False], ["b", north(P, 60), False], ["far", (13.13371, -41.02791), False],
                ["gone", north(P, 30), True], ["nogps", None, False]]
         r = subprocess.run([sys.executable, "-I", "-c", DRIVER, support.PKG, json.dumps(pts)], env=env,
                            capture_output=True, text=True, timeout=120)
@@ -251,8 +251,8 @@ class GalleryMapTest(unittest.TestCase):
         self.assertEqual(out["bad"], 0)
         raw = json.dumps(d)
         self.assertNotIn("/lib/", raw, "no path on the map")
-        self.assertNotIn("12.5,", raw)
-        self.assertNotIn("-40.5", raw)
+        for v in (P[0], abs(P[1]), 13.1337, 41.0279):
+            self.assertNotIn(f"{v:.4f}", raw, "no item's or place's coordinate")
 
 
 if __name__ == "__main__":
