@@ -175,6 +175,37 @@ lists 10-bit HDR video), and a maker's firmware date that isn't on its own page 
 not added. An encoder or firmware string newer than the date is still not
 checked (not reliable from metadata alone).
 
+Checked again 2026-12-02, model by model, and still no row that would move
+a floor:
+
+- DJI Osmo Pocket 3: 10-bit D-Log M and 10-bit HLG from launch
+  ([DJI announcement](https://www.dji.com/media-center/announcements/dji-releases-the-osmo-pocket-3-for-moving-moments-with-unparalleled-precision-en),
+  2023-10-25). Firmware v01.02.06.04 (2023-11-29) only extended them to
+  slow motion, and v01.06.08.04 (2025-02-18) to webcam mode
+  ([release notes](https://dl.djicdn.com/downloads/DJI_Osmo_Pocket_3/RN/20250826/DJI_Osmo_Pocket_3_Release_Notes_en.pdf)).
+  A row for these would need the frame rate or mode as well, and any HLG
+  file still can't predate the launch.
+- DJI Osmo Action 5 Pro: the launch firmware 01.00.07.30 (2024-09-19)
+  already has D-Log M 10-bit, and no later entry adds 10-bit or HLG
+  ([release notes](https://dl.djicdn.com/downloads/DJI_Osmo_Action_5_Pro/RN/20260210/DJI_Osmo_Action_5_Pro_Release_Notes_en.pdf),
+  through 01.06.01.04, 2026-02-09).
+- DJI Osmo Action 4: no entry after v01.01.06.10 adds HLG or HDR
+  ([release notes](https://terra-1-g.djicdn.com/6189933d30024fc1b331bffe4fe41837/osmo-action-4/RN/20260722/DJI_Osmo_Action_4_Release_Notes_en.pdf),
+  through 2026-07-21).
+- Google Pixel: 10-bit HDR video is listed for the Pixel 7, 7 Pro, 8, 8 Pro,
+  9 and later and Fold ([Pixel Camera Help](https://support.google.com/pixelcamera/answer/7064897)),
+  all from launch; the Pixel 6, 7a and 8a are not listed, so nothing came by update.
+- GoPro HERO13 Black: HLG HDR and 10-bit are launch features on GoPro's
+  product page. No GoPro firmware note was found that adds 10-bit or HLG to
+  an earlier HERO, so the HERO10 to HERO12 stay without a row.
+- iPhone 12: HDR (Dolby Vision, HLG) recording from launch; no row.
+
+Not checked in a maker's own notes (so no row either way): Canon EOS R and
+Sony α firmware histories, Samsung Galaxy S updates, Insta360. A launch-day
+row (like the Osmo Action 4's) moves nothing, so only a later firmware date
+is worth adding. `tests/test_datecheck_caps.py` checks every row names a family
+the era table gives and is not before its first sale.
+
 ### Sequence (`sequence`)
 
 A camera numbers its files: GoPro `GXccnnnn` / `GHccnnnn` (recording
