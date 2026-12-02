@@ -4164,6 +4164,8 @@ dl.dt dd{margin:0;word-break:break-word}
 <div class="modal" id="keys" role="dialog" aria-modal="true" aria-labelledby="kh"><div class="box"><h3 id="kh">Keyboard shortcuts</h3>
  <p class="note">Keys act on the page, never while you type in a field. Esc closes this list.</p>
  <h4>Grid</h4><dl>
+  <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move focus to the previous / next tile, or the one above / below (Library and Suggested junk alike; the grid is one Tab stop)</dd>
+  <dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>The first / last tile loaded</dd>
   <dt><kbd>Enter</kbd></dt><dd>Open the focused tile in the large view</dd>
   <dt><kbd>Space</kbd></dt><dd>Select or unselect the focused tile (<kbd>Shift</kbd>+<kbd>Space</kbd>: the range from the last one)</dd>
   <dt>Shift+click, Ctrl+click</dt><dd>Select a range; tick or untick one tile</dd>
@@ -4191,7 +4193,7 @@ dl.dt dd{margin:0;word-break:break-word}
   <dt><kbd>Esc</kbd></dt><dd>Close the large view</dd>
  </dl>
  <h4>Suggested junk</h4><dl>
-  <dt><kbd>←</kbd> <kbd>↑</kbd> / <kbd>→</kbd> <kbd>↓</kbd> <kbd>J</kbd></dt><dd>Move the outline</dd>
+  <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>J</kbd></dt><dd>Move the outline (it is the focused tile; <kbd>J</kbd> the next one)</dd>
   <dt><kbd>K</kbd> <kbd>T</kbd></dt><dd>Mark the outlined tile Keep / Trash, like its Keep and Trash buttons (nothing changes until Apply); with no outline yet, the tile under the pointer, or the first is outlined</dd>
   <dt><kbd>Shift</kbd>+<kbd>K</kbd> / <kbd>Shift</kbd>+<kbd>T</kbd></dt><dd>Mark every tile from the last one given that mark to the outlined one (a Shift-click on Keep or Trash does too; a tile marked the other way keeps its mark)</dd>
   <dt>Drag</dt><dd>From a tile's Keep or Trash: give that mark to every tile the rectangle touches</dd>
@@ -4665,7 +4667,7 @@ function loadError(e){$("#main").removeAttribute("aria-busy");const why=e.messag
  $("#count").textContent="";
  listState("error","Couldn't load the library",{lines:[why+".","Try again. If it keeps failing, restart media-intake gallery in the terminal and open the new link it prints."],act:{label:"Try again",fn:retryLoad}})}
 let failed=false;  // the last page failed to load: no retry by itself (scrolling would loop), Try again does
-function reset(){gen++;items=[];total=0;done=false;failed=false;cur=-1;last=null;openB={};matchRows.clear();loadingState();sel.clear();paintSel();more()}
+function reset(){gen++;if(!gridFocus){roveId=null;roveN=0}items=[];total=0;done=false;failed=false;cur=-1;last=null;openB={};matchRows.clear();loadingState();sel.clear();paintSel();more()}
 async function more(){if(loading||done||failed||plugView())return;loading=true;const g=gen;let stale=false;
  try{const j=await api("/api/list?"+qs(Object.assign(filt(),{offset:items.length,limit:240})));
   if(g!==gen)stale=true;else{total=j.total;ranked=j.ranked;const start=items.length;items=items.concat(j.items);done=items.length>=total;
@@ -4700,7 +4702,7 @@ function toggleStack(n){const it=items[n];if(!it||it.b==null)return;const b=it.b
  if(last!==null&&hiddenAt(last))last=null;if(cur>=0&&hiddenAt(cur))cur=c;
  const ct=c>=0?$("#t"+items[c].id):null;if(ct){ct.classList.toggle("stack",!openB[b]);const x=ct.querySelector(".x");if(x)x.textContent=stackLabel(items[c]);const bx=ct.querySelector(".bx");if(bx)paintBx(bx,items[c]);ct.focus({preventScroll:false})}
  if(dropped)toast(`Stack closed: ${dropped} hidden shot${dropped>1?"s":""} unselected (actions act on the cover only).`);paintSel()}
-function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.dataset.n=n;t.dataset.item=it.n;t.tabIndex=0;t.title=it.n+(it.dr?"\n"+it.dr:"");
+function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.dataset.n=n;t.dataset.item=it.n;t.tabIndex=it.id===roveId?0:-1;t.title=it.n+(it.dr?"\n"+it.dr:"");
  const im=el("img");im.loading="lazy";im.decoding="async";im.alt=it.n;im.src="/t/"+it.id;im.onerror=()=>{im.replaceWith(el("div","ph",(it.m==="video"?"video: ":"")+it.n))};t.append(im);
  // the checkbox in a larger hit area (a tap beside the 22 px box still ticks it); none in Suggested junk, whose Keep / Trash marks are the only choice there
  if(!sug){const w=el("span","ckw"),cb=el("input","ck");cb.type="checkbox";cb.tabIndex=-1;cb.setAttribute("aria-label","select "+it.n);
@@ -4718,15 +4720,44 @@ function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.d
   sh.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-share"/></svg>');sh.onclick=ev=>{ev.stopPropagation();askShare([it.id])};t.append(sh)}
  // Suggested junk: Keep and Trash on the tile (a tap marks it, a second tap unmarks; nothing changes until Apply)
  if(sug){const d=el("div","dec");d.setAttribute("role","group");d.setAttribute("aria-label","Mark "+it.n);
-  [["keep","Keep"],["trash","Trash"]].forEach(([k,l])=>{const b=el("button","btn "+k,l);b.type="button";b.dataset.dec=k;b.setAttribute("aria-pressed","false");
+  [["keep","Keep"],["trash","Trash"]].forEach(([k,l])=>{const b=el("button","btn "+k,l);b.type="button";b.tabIndex=-1;b.dataset.dec=k;b.setAttribute("aria-pressed","false");
    b.onclick=ev=>{ev.stopPropagation();ev.shiftKey?markRange(n,k):mark(n,k)};d.append(b)});t.append(d);
   t.onpointerenter=()=>{hov=n};t.onpointerleave=()=>{if(hov===n)hov=-1}}
  // a click or tap opens the large view (Shift / Ctrl / Cmd+click selects, not in Suggested junk)
  t.onclick=ev=>{if(!sug&&(ev.shiftKey||ev.ctrlKey||ev.metaKey)){pick(n,ev.shiftKey);return}openViewer(n)};
- t.onfocus=()=>{if(view==="sug"&&cur!==n){cur=n;paintSel()}};
- // Enter opens, Space selects (on the focused tile, never while the large view is open: Space plays / pauses there)
+ t.onfocus=()=>{rove(t);if(view==="sug"&&cur!==n){cur=n;paintSel()}};
+ // Enter opens, Space selects (on the focused tile, never while the large view is open: Space plays / pauses there);
+ // the arrows, Home and End move focus to another tile (gridStep)
  t.onkeydown=ev=>{if(vi>=0||ev.target!==t)return;if(ev.key==="Enter"){ev.preventDefault();ev.stopPropagation();openViewer(n)}else if(ev.key===" "&&!sug){ev.preventDefault();ev.stopPropagation();pick(n,ev.shiftKey)}
-  else if((ev.key==="x"||ev.key==="X")&&it.b!=null&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey){ev.preventDefault();ev.stopPropagation();toggleStack(n)}};return t}
+  else if((ev.key==="x"||ev.key==="X")&&it.b!=null&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey){ev.preventDefault();ev.stopPropagation();toggleStack(n)}
+  else if(GRIDKEYS.includes(ev.key)&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey&&!ev.shiftKey){ev.preventDefault();ev.stopPropagation();const g=gridStep(t,ev.key);if(g)gridGo(g);else if(ev.key!=="ArrowLeft"&&ev.key!=="ArrowUp")more()}};return t}
+/* One keyboard model for the grid, in Library and Suggested junk alike: the grid is one Tab stop (a roving tabindex:
+   the tile last focused has tabindex 0, every other -1, their buttons -1 too); on a tile the arrows move focus,
+   Left / Right to the previous / next tile shown, Up / Down to the nearest one in the row above / below (over the
+   month headings), Home / End to the first / last loaded. The stop is kept by item through pages loading, a reload
+   of the grid and tiles leaving (Trash): a tile that left hands it to the one now in its place, and focus with it
+   when focus was on the grid. */
+const GRIDKEYS=["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"];let roveId=null,roveN=0,gridFocus=false;
+function gridTiles(){return $$("#list .tile").filter(t=>!t.hidden)}
+function roveTile(){const L=gridTiles();if(!L.length)return null;const t=roveId!==null&&$("#t"+roveId);
+ return t&&!t.hidden&&L.includes(t)?t:L.find(x=>+x.dataset.n>=roveN)||L[L.length-1]}
+function rove(t){if(!t)return;roveId=+t.id.slice(1);roveN=+t.dataset.n;$$("#list .tile[tabindex='0']").forEach(x=>{if(x!==t)x.tabIndex=-1});t.tabIndex=0}
+// after the grid changed: one stop again, and focus back on it when the focused tile left (never into a dialog)
+function fixRove(){const t=roveTile();if(!t)return;rove(t);const a=document.activeElement;if(gridFocus&&(!a||a===document.body)&&vi<0&&!topDialog())t.focus({preventScroll:true})}
+function gridStep(t,k){const L=gridTiles(),i=L.indexOf(t);if(i<0)return null;
+ if(k==="ArrowRight")return L[i+1]||null;if(k==="ArrowLeft")return L[i-1]||null;if(k==="Home")return L[0];if(k==="End")return L[L.length-1];
+ const d=k==="ArrowDown"?1:-1,r=t.getBoundingClientRect(),cx=r.left+r.width/2;let row=null,best=null,bd=Infinity;
+ for(let j=i+d;j>=0&&j<L.length;j+=d){const q=L[j].getBoundingClientRect();
+  if(d>0?q.top<r.bottom-1:q.bottom>r.top+1)continue;  // still on this tile's row
+  if(row===null)row=q.top;else if(Math.abs(q.top-row)>1)break;  // past the next row
+  const dx=Math.abs(q.left+q.width/2-cx);if(dx<bd){bd=dx;best=L[j]}}
+ return best}
+function gridGo(t){rove(t);t.focus({preventScroll:true});t.scrollIntoView({block:"nearest"});if(+t.dataset.n>=items.length-10)more()}
+document.addEventListener("focusin",ev=>{const t=ev.target.closest&&ev.target.closest("#list .tile");gridFocus=!!t;if(t)rove(t)});
+// focus leaving a tile for nowhere (a click on the page's background) is off the grid; a tile taken out while
+// focused (not connected any more) is not, so fixRove puts focus on the tile now in its place
+document.addEventListener("focusout",ev=>{const t=ev.target;if(ev.relatedTarget||!(t.closest&&t.closest("#list .tile")))return;
+ setTimeout(()=>{const a=document.activeElement;if(t.isConnected&&(!a||a===document.body))gridFocus=false},0)});
 function mark(n,k){const id=items[n].id;if(dec[id]===k)delete dec[id];else{dec[id]=k;lastBy[k]=id}cur=n;paintSel()}
 /* Marking many at once (Suggested junk; still nothing changes until Apply, which asks): a Shift-click on a tile's
    Keep or Trash (or Shift+K / Shift+T) marks every tile from the last one given that mark; a drag from a mark marks
@@ -4771,7 +4802,7 @@ function paintSel(){const sugOn=view==="sug";$$(".tile").forEach(t=>{const id=+t
   t.querySelectorAll("[data-dec]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.dec===d)));
   let m=t.querySelector(".mark");if(d){if(!m){m=el("span");t.append(m)}m.className="mark "+d;m.textContent=d==="keep"?"Keep":"Trash"}else if(m)m.remove()});
  const selOn=sel.size>0&&!plugView()&&view!=="sug";$("#selgrp").hidden=!selOn;$("#bfixdate").hidden=navActive()!=="dates";$("#suggrp").hidden=!sugOn;$("#actionbar").hidden=!(selOn||sugOn);if(!selOn&&!$("#selmore").hidden)moreOpen(false);
- document.body.classList.toggle("selecting",sel.size>0);
+ document.body.classList.toggle("selecting",sel.size>0);fixRove();
  if(!sel.size)allSel=null;$("#seln").textContent=allSel&&allSel.n===sel.size?allSel.text:fmt(sel.size)+" selected";$("#ball").hidden=!canSelectAll();
  // Select all N matching: offered once every tile shown is selected and more match than the pages loaded
  const bm=$("#bmatch"),offer=selOn&&!!allSel&&!allSel.all&&allSel.n===sel.size&&total>items.length;bm.hidden=!offer;if(offer)bm.textContent=`Select all ${fmt(total)} matching`;
@@ -4890,7 +4921,7 @@ async function keepSel(){const ids=selIds();if(!ids.length||!await doKeep(ids))r
    focus goes back to where it was. The large view is a dialog too (Tab stays in it, and its messages). */
 let modalReturn=null,keysReturn=null;
 const isOn=s=>$(s).classList.contains("on");
-function refocus(r){if(r&&r.isConnected&&r.focus&&r.getClientRects().length)r.focus({preventScroll:true})}
+function refocus(r){if(r&&!r.isConnected&&r.classList&&r.classList.contains("tile"))r=roveTile();if(r&&r.isConnected&&r.focus&&r.getClientRects().length)r.focus({preventScroll:true})}
 function openModal(){if(!isOn("#modal"))modalReturn=document.activeElement;$("#modal").classList.add("on");paintPill()}
 function closeModal(){if(!isOn("#modal"))return;$("#modal").classList.remove("on");paintPill();const r=modalReturn;modalReturn=null;refocus(r);
  const a=document.activeElement;if(a&&a.closest&&a.closest("#modal"))a.blur()}  // never left on a hidden field: the next key goes to the page
@@ -5229,12 +5260,16 @@ document.addEventListener("keydown",ev=>{const tg=ev.target,modal=isOn("#modal")
  if(k==="/"){ev.preventDefault();expandSidebar();$("#q").focus();return}
  // Z on a crop (or its zoom button) in the naming view: the zoom
  if((k==="z"||k==="Z")&&view==="names"&&!ev.shiftKey){const c=tg.closest&&tg.closest(".rcropw");if(c){ev.preventDefault();openZoom(c.querySelector(".rcrop"));return}}
- if(view==="sug"){if((k==="Enter"||k===" ")&&tg.tagName==="BUTTON")return;if(k==="ArrowRight"||k==="ArrowDown"||k==="j"){cur=Math.min(items.length-1,cur+1)}else if(k==="ArrowLeft"||k==="ArrowUp"){cur=Math.max(0,cur-1)}
+ if(view==="sug"){if((k==="Enter"||k===" ")&&tg.tagName==="BUTTON")return;if(k==="ArrowRight"||k==="ArrowDown"||k==="ArrowLeft"||k==="ArrowUp"||k==="j"){
+   // focus off the grid (a tile's own arrows are gridStep's): from the outlined tile, or the first
+   const f=cur>=0&&$("#t"+items[cur].id),g=f?gridStep(f,k==="j"?"ArrowRight":k):null;if(!f){if(!items.length)return;cur=0}else if(g)cur=+g.dataset.n}
   else if(k==="k"||k==="K"||k==="t"||k==="T"){const m=k.toLowerCase()==="k"?"keep":"trash";
    // no outline yet: the tile under the pointer, else outline the first and say how to go on
    if(cur<0&&hov>=0)cur=hov;else if(cur<0){if(!items.length)return;cur=0;ev.preventDefault();paintSel();toast("The first tile is outlined: K or T marks it, the arrows move the outline.");$("#t"+items[0].id).scrollIntoView({block:"nearest"});return}
    if(ev.shiftKey)markRange(cur,m);else{dec[items[cur].id]=m;lastBy[m]=items[cur].id}cur=Math.min(items.length-1,cur+1)}
-  else if(k==="Enter"&&cur>=0){openViewer(cur)}else return;ev.preventDefault();paintSel();const t=$("#t"+(items[cur]||{}).id);if(t)t.scrollIntoView({block:"nearest"});if(cur>=items.length-10)more();return}
+  else if(k==="Enter"&&cur>=0){openViewer(cur)}else return;ev.preventDefault();paintSel();const t=$("#t"+(items[cur]||{}).id);
+  // the outline is the grid's focus: it moves there unless focus is in another part of the page (the sidebar, the bar)
+  if(t&&vi<0){rove(t);const a=document.activeElement;if(!a||a===document.body||a.closest("#list .tile"))t.focus({preventScroll:true});t.scrollIntoView({block:"nearest"})}if(cur>=items.length-10)more();return}
  if(k==="Escape"&&drawer){drawer=false;layout();return}
  // F: the selection, or with none the focused tile
  if(k==="f"||k==="F"){const t=sel.size?null:tg.closest&&tg.closest(".tile");const ids=sel.size?selIds():t&&!t.hidden?[+t.id.slice(1)]:[];if(!ids.length)return;ev.preventDefault();favToggle(ids);return}
