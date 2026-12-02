@@ -1471,6 +1471,9 @@ library: the page's sections and sizes agree with `space --json`, each section's
 copies set by set), a flagged file in none of them, a trashed file leaving its list and a copy set with one
 file left dropped, the space filter combined with Kind, an unknown section listing nothing, and the page
 changing no file.
+`tests/browser/test_browser_gallery_space.py` runs the page in Chromium: every section with its size, each
+list opening the grid with its chip in size order, the chip (or Clear filters) going back to Library,
+Suggested junk's button, the commands and no button for review folders and the cache, and no POST.
 
 `tests/test_gallery_dates.py`: Dates to check over the real check-dates' report (the sidebar count, the
 groups in order, each tile's suggestion, `dates=<kind>`), Fix date by the suggestion, a set date and a shift

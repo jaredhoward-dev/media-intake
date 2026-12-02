@@ -130,7 +130,8 @@ does, and nothing else: it never writes, never mounts, and never asks
 - **unreadable records** (not JSON, another version) are listed by name with
   why; the next run to that drive starts its record afresh.
 
-Tests: `python3 -I -m unittest discover -s tests -p test_backup_health.py`.
+Tests: `python3 -I -m unittest discover -s tests -p test_backup_health.py`; the gallery's panel in Chromium:
+`tests/browser/test_browser_gallery_backup.py` (no record, one record, Copy, an unreadable record).
 
 ## Use an encrypted drive
 
