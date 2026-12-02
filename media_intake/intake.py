@@ -666,7 +666,8 @@ def cmd_plan(a):
         ext = os.path.splitext(rel)[1].lower()
         dh, w, h = dhash(p) if ext in IMG else (None, 0, 0)
         vh, vnote = videohash.video_hash(p) if ext in VID else (None, None)
-        rows.append(dict(rel=rel, sha=stage_copy.logged_sha(verified.get(rel), p) or sha256(p), size=os.path.getsize(p), date=dd.dt.isoformat(), date_src=dd.src,
+        rows.append(dict(rel=rel, sha=stage_copy.logged_sha(verified.get(rel), p) or sha256(p),
+                         size=os.path.getsize(p), date=dd.dt.isoformat(), date_src=dd.src,
                          date_tz=dd.tz, date_from=dd.base, date_note=dd.note, date_suspect=dd.suspect,
                          chapter_of=dd.chapter_of, device=dd.device, device_model=dd.model,
                          burst_id=dd.burst_id,  # the camera's BurstUUID / GCamera BurstID, for bursts.py
