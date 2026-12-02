@@ -4,9 +4,12 @@
 Each file is read once from the source and hashed (sha256) while it is read, written under a temporary name in
 <batch>/stage-part/ (never inside raw/, so plan, scan and apply can't see it), fsynced, dropped from the page
 cache where the OS allows it, then read back and hashed again. Only when the two hashes and the sizes agree is it
-renamed into raw/<rel> (one rename on the same filesystem: a staged file is always whole). On a mismatch, a short
-read or an I/O error the temporary copy (and any stale copy at raw/<rel>) is removed and the file is reported as
-failed: it is never staged, so it is not in the manifest and nothing downstream sees it. The source is only read.
+renamed into raw/<rel> (one rename on the same filesystem: a staged file is always whole), with the mode a
+plain copy gets (0666 less the umask; the temporary copy is 0600 while in flight). On a mismatch, a short read or
+an I/O error the temporary copy (and any stale copy at raw/<rel>) is removed and the file is reported as failed:
+this run did not stage it. A copy at raw/<rel> that a stage-verified.jsonl line records (a good copy of the
+source's earlier version, re-copied because the source changed) is kept, and stage keeps its manifest entry.
+The source is only read.
 
 Resume: every verified copy appends a line to <batch>/stage-verified.jsonl (rel, size, mtime_ns, sha256 of the
 source, and the staged copy's own mtime and inode as staged_mtime_ns, staged_ino). A file whose staged copy has
@@ -68,9 +71,19 @@ def _reason(e):
     return f"{'read or write' if not e.errno else errno.errorcode.get(e.errno, e.errno)} error"
 
 
-def copy_verified(src, dst, part_dir):
+def file_mode():
+    """The mode a plain copy would get (0o666 less the umask, usually 0644). Read once per stage, before any
+    copy thread starts: os.umask can only be read by setting it."""
+    um = os.umask(0o077)
+    os.umask(um)
+    return 0o666 & ~um
+
+
+def copy_verified(src, dst, part_dir, mode=None):
     """Copy src to dst through a temporary file in part_dir. Returns the sha256. Raises CopyFailed or OSError;
-    then nothing is left at the temporary name."""
+    then nothing is left at the temporary name. The temporary file is 0600 while in flight; mode (default
+    file_mode()) is set just before the rename, so the staged file, and the library file apply moves it to,
+    get the modes a plain copy gets."""
     st = os.stat(src)
     tmp = os.path.join(part_dir, os.urandom(8).hex() + ".part")
     h, n = hashlib.sha256(), 0
@@ -93,6 +106,7 @@ def copy_verified(src, dst, part_dir):
         if os.path.getsize(tmp) != n or file_sha256(tmp) != sha:
             raise CopyFailed("checksum mismatch: the written copy differs from what was read")
         os.makedirs(os.path.dirname(dst), exist_ok=True)
+        os.chmod(tmp, file_mode() if mode is None else mode)
         os.replace(tmp, dst)
         return sha
     except BaseException:
@@ -151,6 +165,7 @@ class Stager:
     def __init__(self, raw, batch_dir):
         self.raw, self.batch_dir = raw, batch_dir
         self.part = clear_parts(batch_dir)
+        self.mode = file_mode()  # here, before the copy threads: reading the umask briefly changes it
         self.journal = load_journal(batch_dir)
         self.lock = threading.Lock()
         jp = os.path.join(batch_dir, JOURNAL)
@@ -174,6 +189,19 @@ class Stager:
             self.jf.write(line + "\n")
             self.jf.flush()
 
+    def verified(self, rel, dst):
+        """True when dst is the copy a stage-verified.jsonl line records (its size and sha256): a good copy of
+        the source as it was then, which a failed re-copy of a changed source must not remove."""
+        r = self.journal.get(rel)
+        if not r or not os.path.isfile(dst) or os.path.islink(dst):
+            return False
+        try:
+            if os.path.getsize(dst) != r.get("size"):
+                return False
+            return (logged_sha(r, dst) or file_sha256(dst)) == r.get("sha")
+        except OSError:
+            return False
+
     def one(self, path, rel):
         """Stage one file. Returns (sha, skipped)."""
         dst = os.path.join(self.raw, rel)
@@ -192,11 +220,12 @@ class Stager:
                     self._record(rel, st, sha, sd)
                     return sha, True
         try:
-            sha = copy_verified(path, dst, self.part)
+            sha = copy_verified(path, dst, self.part, self.mode)
         except (CopyFailed, OSError):
-            with contextlib.suppress(FileNotFoundError, IsADirectoryError):
-                os.remove(dst)  # a stale or wrong copy of ours: a file that did not verify is never staged
-            raise
+            if not self.verified(rel, dst):  # a stale or wrong copy of ours: a file that did not verify is never staged
+                with contextlib.suppress(FileNotFoundError, IsADirectoryError):
+                    os.remove(dst)
+            raise  # a verified copy of the source's earlier version stays; the failure is still reported
         sd = os.stat(dst)
         # The copy's time is the source's (copy_verified set it before the read-back hash); a later write would
         # have moved it, and then plan is not told to trust the line.

@@ -132,10 +132,15 @@ batch's `stage-part/` folder (outside `raw/`, so nothing after stage ever sees
 a partial file), fsynced, dropped from the page cache, read back and hashed
 again. Only when both hashes and the sizes agree, and the source's size and
 modification time did not change meanwhile, is it renamed into `raw/` in one
-step. Otherwise the temporary copy (and any older copy at that place in
-`raw/`) is removed, the file is listed with a short reason in the batch's
+step, with the mode a plain copy gets (0666 less your umask, usually 0644; the
+temporary copy is 0600 while in flight), which the library file keeps.
+Otherwise the temporary copy (and any unverified copy at that place in `raw/`)
+is removed, the file is listed with a short reason in the batch's
 `stage-failed.json` and left out of the manifest, so it is never planned,
-filed or offloaded. Stage still copies the rest, then exits non-zero with the
+filed or offloaded. One exception: when the source changed since an earlier
+stage verified its copy and the new copy fails, the earlier copy (still
+matching its `stage-verified.jsonl` line) stays in `raw/` and keeps its
+manifest entry, so a failed retry never loses a good staged file. Stage still copies the rest, then exits non-zero with the
 count (`3 files failed the checksum-verified copy and were not staged ...`),
 so the queue stops at stage; `run` again retries only those. The source is
 only ever read.

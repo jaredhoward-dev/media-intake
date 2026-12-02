@@ -582,8 +582,11 @@ def cmd_stage(a):
     workers = CFG["copy_workers"] if a.kind in ("drive", "folder") else 1
     _, failed, resumed = stage_copy.stage_files(files, raw, bdir(a.batch), workers, prog.tick, a.skip_failed)
     gave_up = stage_copy.load_skipped(bdir(a.batch))  # --skip-failed: failed twice, never staged
+    prev = (load(os.path.join(bdir(a.batch), "manifest.json"), {}) or {}).get("files") or {}
     for path, rel in files:
         if rel in failed or rel in gave_up:
+            if rel in prev and os.path.isfile(os.path.join(raw, rel)):  # the verified copy of its earlier version
+                man[rel] = prev[rel]  # stage_copy kept: it stays staged as it was (its old size and source)
             continue
         st = os.stat(path)
         origin = os.path.join(os.path.abspath(a.origin), rel) if a.origin else path

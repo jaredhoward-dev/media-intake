@@ -92,7 +92,7 @@ class Unit(unittest.TestCase):
         # a rerun retries only the failed file, and clears the failure list
         calls = []
         orig = stage_copy.copy_verified
-        with mock.patch.object(stage_copy, "copy_verified", lambda s, d, p: calls.append(s) or orig(s, d, p)):
+        with mock.patch.object(stage_copy, "copy_verified", lambda s, d, p, m=None: calls.append(s) or orig(s, d, p, m)):
             shas, failed, skipped = stage_copy.stage_files(self.files, self.raw, self.batch)
         self.assertEqual((failed, skipped, calls), ({}, len(self.files) - 1, [self.files[2][0]]))
         self.assertEqual(sha(os.path.join(self.raw, bad)), sha(self.files[2][0]))
@@ -202,12 +202,12 @@ class Unit(unittest.TestCase):
         live, peak, lock = [0], [0], threading.Lock()
         orig = stage_copy.copy_verified
 
-        def counted(s, d, part):
+        def counted(s, d, part, mode=None):
             with lock:
                 live[0] += 1
                 peak[0] = max(peak[0], live[0])
             try:
-                return orig(s, d, part)
+                return orig(s, d, part, mode)
             finally:
                 with lock:
                     live[0] -= 1
