@@ -282,7 +282,6 @@ class Stage(unittest.TestCase):
         os.makedirs(os.path.join(b, "raw"))
         p, rel = self.files[0]
         os.chmod(p, 0)  # unreadable on the drive: a read error
-        self.addCleanup(os.chmod, p, 0o644)
         if os.access(p, os.R_OK):
             self.skipTest("running as root: chmod does not stop reads")
         r = self.stage()
