@@ -162,11 +162,13 @@ class GuardTest(Home):
         self.assertIn("IMG_1.HEIC goes with " + mov, msg)
         self.assertIn("--split-live-photo", msg)
 
-    def test_a_broken_plan_guards_nothing_and_never_raises(self):
+    def test_a_broken_plan_fails_safe(self):
+        """A plan.json it cannot read refuses a still or MOV (test_live_photos_cover.py has the rest)."""
         os.makedirs(os.path.join(self.state, "batches", "b1"))
         with open(os.path.join(self.state, "batches", "b1", "plan.json"), "w") as f:
             f.write("{not json")
-        self.assertEqual(live_photos.refusals([touch(os.path.join(self.lib, "x.HEIC"))], self.state), [])
+        with self.assertRaises(live_photos.Unreadable):
+            live_photos.refusals([touch(os.path.join(self.lib, "x.HEIC"))], self.state)
         self.assertEqual(live_photos.partners(os.path.join(self.tmp, "no-state")), {})
 
     def test_trash_one_half_is_refused_before_anything_goes(self):

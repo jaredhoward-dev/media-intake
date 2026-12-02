@@ -2071,12 +2071,22 @@ def cmd_erase(a):
     quar = os.path.join(STATE, "quarantine", a.batch)
     q = load(os.path.join(quar, "quarantine.json"), {})
     man = load(os.path.join(bdir(a.batch), "manifest.json"), {"files": {}})
-    plan = load(os.path.join(bdir(a.batch), "plan.json"), [])
+    try:
+        plan = load(os.path.join(bdir(a.batch), "plan.json"), [])
+    except ValueError:
+        plan = None
+    if not isinstance(plan, list):  # its rows name the phone copies and the Live Photo pairs: fail safe
+        sys.exit(f"not erasing anything: {os.path.join(bdir(a.batch), 'plan.json')} cannot be read "
+                 "(restore it from a backup, or move it aside)")
     if a.phone and (refusal := folder_refusal(man)):
         sys.exit(refusal + " (run erase without --phone)")
     if not q:
         sys.exit("quarantine is empty (copies left on a drive that was unplugged at erase time: "
                  f"media-intake sweep-erased {a.batch} --drive DRIVE)")
+    if not getattr(a, "forget_paths", None):  # forget checked its own files; its batch has no plan
+        # A quarantined half whose partner is filed, released or in review: the same refusal as trash and forget.
+        live_split(live_photos.quarantine_refusals(plan, q, quar), "erasing", getattr(a, "split_live_photo", False),
+                   "Forget the other half too (media-intake forget FILE) to erase the Live Photo whole")
     need_device(a)
     if not a.yes:
         index = load(os.path.join(STATE, "index.json"), {}) or {}
@@ -2989,11 +2999,22 @@ def live_guard(files, verb, split=False):
     """Refuse to delete one half of an iPhone Live Photo (live_photos.py) while the other half stays on disk:
     exit naming each partner, before anything is asked or deleted. split (--split-live-photo): the caller
     means to delete only the half it named; the partner is still named, then kept."""
-    hits = live_photos.refusals([os.path.abspath(f) for f in files], STATE)
+    try:
+        hits = live_photos.refusals([os.path.abspath(f) for f in files], STATE)
+    except live_photos.Unreadable as e:  # fail safe: a plan it cannot read may hold the pair
+        if not split:
+            sys.exit(f"{e}\nOr pass {SPLIT_LIVE} to go ahead without the check.")
+        print(f"  the Live Photo check was skipped ({SPLIT_LIVE}): a batch plan cannot be read")
+        return
+    live_split(hits, verb, split)
+
+
+def live_split(hits, verb, split, whole="Select both halves to delete the Live Photo whole"):
+    """Exit naming each Live Photo partner a delete would leave behind, or with split name each and go on."""
     if not hits:
         return
     if not split:
-        sys.exit(live_photos.refusal_message(hits, verb, SPLIT_LIVE))
+        sys.exit(live_photos.refusal_message(hits, verb, SPLIT_LIVE, whole))
     for f, y in hits:
         print(f"  {os.path.basename(f)}: its Live Photo half {shown_path(y)} stays ({SPLIT_LIVE})")
 
@@ -3812,6 +3833,7 @@ def build_parser(prog=None):
     s.add_argument("--keep-phone-thumbnails", action="store_true", help="don't remove DCIM/.thumbnails and "
                    "Pictures/.thumbnails on the phone (removed by default with --phone)")
     s.add_argument("--no-wipe-free", action="store_true", help="skip overwriting the backup drive's free space")
+    s.add_argument(SPLIT_LIVE, dest="split_live_photo", action="store_true", help=h_split_live)
 
     s = cmd("forget", "DELETES library files and every copy, as erase does (a private file found later)",
             "Erase library files for good, the same way erase does for a batch: every identical copy in your\n"
