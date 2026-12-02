@@ -461,7 +461,26 @@ filter lists the reason), for you to Keep or Trash. `suggest-trash` lists
 them by the same rule. The cover leads its burst stack. Your decisions win: a shot you kept, trashed, starred or gave a pick
 label, one with a person or pet you named, one used in a post or in a
 protected project gets no tag (it still counts when choosing the best).
-Eyes open is not measured yet (a later step, with the face detector).
+
+**Eyes open** (`media_intake/eyes.py`) counts only when `bash setup.sh
+--recognition` installed the YuNet face detector `media-intake people`
+uses (no other model, nothing downloaded; a missing model, a wrong
+checksum or no OpenCV means sharpness and exposure only, as above). YuNet
+marks each face's two eye centres; the signal is the contrast (grey
+standard deviation) of a small patch around each eye, divided by the
+contrast of the whole face, since an open eye puts dark iris beside white
+sclera and a shut lid is mostly skin. A frame takes its lowest face, so one
+person blinking spoils a group shot. It is weighed only when every readable
+shot of the set has a face: each shot's value is divided by the set's
+highest, and its sharpness is multiplied by 0.5 plus half that share (the
+most open-eyed shot keeps its full score; one with shut eyes needs about
+twice the sharpness to win). Exposure still comes first. The run's summary
+says how many sets were weighed by open eyes.
+
+It is a heuristic, not a blink detector: glasses with glare, shadow over the
+eyes, squinting or laughing, eyes looking down, faces in profile or under
+48 px, and heavy eye make-up can move it the wrong way, and it only compares
+shots of one set with each other. Your Keep or Trash on any shot still wins.
 
 ## Favorites
 
