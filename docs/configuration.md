@@ -89,6 +89,9 @@ protect = true               # default: never a trash suggestion or a VLM trash 
   the library as usual.
 - `tag`, `tag-files` and `find --project` read the project from the folder a
   file sits in, so files filed under a project folder keep `Project|<name>`.
+- `media-intake promote FILE... --to KEY` moves library files into a
+  project's folder later, a dry run until `--yes`
+  ([intake.md](intake.md#promoting-files-into-a-project-folder)).
 - The name `Personal` is reserved for everything else.
 
 ## Calibrating label thresholds

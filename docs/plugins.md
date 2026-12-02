@@ -61,6 +61,27 @@ code is not changed. A command stopped partway (a crash, Ctrl-C) never gets
 to its hook, so a plugin that also drops rows for files no longer on disk
 catches up on its own.
 
+## `promote_target(path, project)` and `after_promote(moves)`
+
+`media-intake promote FILE... --to PROJECT` moves library files into a
+project folder ([intake.md](intake.md#promoting-files-into-a-project-folder)).
+
+- `promote_target(path, project)` is asked for each file when no `--into` is
+  given, on the dry run too: return the subfolder of the project folder the
+  file goes to (relative, e.g. `"2026-05-01-race/phone"`), or `None` to let
+  the next plugin answer. `path` is the file's absolute path, `project` the
+  project's key in the config. With no answer the file goes in the project
+  folder itself. An answer outside the project folder (absolute, `..`), or a
+  plugin that raises, refuses that file (the traceback goes to
+  `plugin-errors.log`); the other files still move.
+- `after_promote(moves)` is called once per `promote --yes` and
+  `promote --undo --yes` that moved something, after the moves, never on a dry
+  run. `moves` is a sorted list of `(old, new)` absolute paths of the files
+  moved (each `.xmp` sidecar moved with its file; it is not listed). Use it to
+  move your own records of the files. Failures are handled as for
+  `after_erase`: one line, the traceback in `plugin-errors.log`, the moves
+  stay done, and the exit code is not changed.
+
 ## `gallery_views()`
 
 Returns a list of extra gallery tabs, shown in the sidebar's views after Trash

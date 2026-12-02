@@ -361,7 +361,9 @@ media-intake refile --undo --yes    # put the last refile back (or --undo ID)
   thumbnails, proxies, `trashed.json` and the text index by sha256. GNOME's
   own thumbnail cache and recent files (by URI) are not touched.
 - **Recorded**: `<state>/refiles.json` (0600) keeps each run's moves (an id,
-  the time, each old and new path). erase, forget, trash and sweep-erased
+  the time, each old and new path), and `promote`'s, marked `kind: "promote"`
+  ([intake.md](intake.md#promoting-files-into-a-project-folder)): each
+  command's `--undo` takes back only its own runs. erase, forget, trash and sweep-erased
   drop a file's moves from it, its whole history (each earlier refile of the
   same file too), and any history whose every path is gone; `verify-gone`
   counts what is left (`REFILE AND RESUME RECORDS: N`, never a name).
