@@ -45,6 +45,7 @@ import owner  # noqa: E402
 import plugins  # noqa: E402  (after_erase, after_trash: docs/plugins.md)
 import places as myplaces  # noqa: E402  (My places: Place|<name> tags, <state>/places.json)
 import sources  # noqa: E402
+import stage_copy  # noqa: E402  (stage's checksum-verified, resumable copies)
 import videohash  # noqa: E402
 import vlm_trash  # noqa: E402  (TRASH_MIN, junk_score: the vision check's one line; stdlib only at import)
 
@@ -564,32 +565,30 @@ def cmd_stage(a):
         a.batch = default_batch(root, a.kind, files, os.path.abspath(a.origin or root))
         print(f"batch {a.batch}")
     raw = private_dir(os.path.join(private_dir(bdir(a.batch)), "raw"))
-    prog = Progress("stage", f"copying {len(files):,} media files into the batch (size-checked)",
+    prog = Progress("stage", f"copying {len(files):,} media files into the batch (checksum-verified)",
                     unit="files staged", hits=None, total=len(files))
     # Google Takeout JSON / iCloud CSV beside the files, a Telegram export's result.json (exports.py): their
     # dates and places ride in the manifest.
     exported, ec = exports.scan(root, files) if a.kind in ("drive", "folder") else ({}, {})
+    # stage_copy.py: hashed while read, read back, renamed in whole; resumable; a phone or camera one at a time
+    workers = CFG["copy_workers"] if a.kind in ("drive", "folder") else 1
+    _, failed, resumed = stage_copy.stage_files(files, raw, bdir(a.batch), workers, prog.tick)
     for path, rel in files:
-        dst = os.path.join(raw, rel)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if rel in failed:
+            continue
         st = os.stat(path)
-        if not (os.path.exists(dst) and os.path.getsize(dst) == st.st_size):
-            shutil.copyfile(path, dst)
-            os.utime(dst, (st.st_mtime, st.st_mtime))
-        if os.path.getsize(dst) != st.st_size:
-            sys.exit(f"size mismatch after copy: {rel}")
         origin = os.path.join(os.path.abspath(a.origin), rel) if a.origin else path
         man[rel] = dict(src=origin, size=st.st_size, **({"export": exported[rel]} if rel in exported else {}))
         app = sources.export_app(root, rel) if a.kind in ("drive", "folder") else None
         if app:  # the staged folder may be the export itself: plan's category can't see that from rel
             man[rel]["app"] = app
-        prog.tick()
     for dirpath, _, names in os.walk(root) if a.kind == "gopro" else []:
         for n in names:
             if os.path.splitext(n)[1].lower() in sources.CAMERA_JUNK_EXT:
                 skipped["gopro preview (.lrv/.thm)"] += 1
     save(os.path.join(bdir(a.batch), "manifest.json"), dict(kind=a.kind, root=os.path.abspath(a.origin or root), files=man, **extra))
-    print(f"staged {plural(len(man), 'media file')} into {raw}")
+    print(f"staged {plural(len(man), 'media file')} into {raw}"
+          + (f" ({resumed:,} already staged and verified)" if resumed else ""))
     if exported or ec.get("ambiguous"):  # only the export kinds this source had
         got = ", ".join(f"{name} {ec[k]}" for k, name in (("google", "Google Takeout"), ("icloud", "iCloud"),
                                                           ("telegram", "Telegram")) if ec[k])
@@ -603,6 +602,9 @@ def cmd_stage(a):
             skipped[what] = ec[k]
     for k, v in skipped.items():
         print(f"  skipped {v} {k}")
+    if failed:  # counts only: the names are in the batch's stage-failed.json
+        sys.exit(f"{plural(len(failed), 'file')} failed the checksum-verified copy and {'was' if len(failed) == 1 else 'were'} "
+                 f"not staged (listed in the batch's {stage_copy.FAILED}); run stage again to retry them")
     if man:
         next_hint(["plan", a.batch])
 

@@ -84,6 +84,10 @@ def load(path=None):
 
     drive = raw.get("drive", {})
     c["backup_markers"] = _strs(drive.get("backup_markers", []), "drive.backup_markers")
+    cw = drive.get("copy_workers", 2)  # stage's parallel copies from a drive or laptop folder (stage_copy.py)
+    if not isinstance(cw, int) or isinstance(cw, bool) or not 1 <= cw <= 8:
+        raise ConfigError("drive.copy_workers: a whole number from 1 to 8")
+    c["copy_workers"] = cw
 
     queue = raw.get("queue", {})
     c["queue_wrapper"] = _strs(queue.get("wrapper", []), "queue.wrapper")
