@@ -140,6 +140,27 @@ count (`3 files failed the checksum-verified copy and were not staged ...`),
 so the queue stops at stage; `run` again retries only those. The source is
 only ever read.
 
+**A file that fails every time** (a bad sector) would hold the queue at that
+chunk forever, so there is an explicit way past it:
+`media-intake queue run --skip-failed` (it passes `--skip-failed` to
+`media-intake stage`, which takes it too). Every failure is counted in the
+batch's `stage-attempts.json` by file, with the source's size and modification
+time; a changed file starts again at one. With the flag, the queue tries stage
+once more when it fails, and a file that fails for the second time with the
+same size and time is skipped: listed with its source path and reason in the
+batch's `stage-skipped.json` and in `<state>/queue/<label>/skipped.json`
+(both `0600`), left out of the manifest, so it is never staged, planned,
+filed or offloaded, and the chunk goes on. It stays on the source; nothing
+there is deleted or changed. `status --json` lists each skipped path under its
+source (`skipped`); `status` prints the count and the list's path (never the
+file names), and every later `run`, with the flag or without, says how many
+were skipped and where the list is. A first failure is never skipped, nor one
+whose file changed between attempts: the run stops as it does by default.
+Without the flag nothing changes: any failure stops the run. To try a skipped
+file again (after copying it off the drive another way, say), run
+`media-intake stage` for that batch without the flag: a good copy takes it off
+the list.
+
 Every verified copy adds a line to the batch's `stage-verified.jsonl` (the
 relative path, the source's size and modification time, the sha256, and the
 staged copy's own modification time and inode, `0600`). On a rerun a file
@@ -249,7 +270,7 @@ next: fix broken (see above), then media-intake queue run --inhibit
 `media-intake queue status --json` prints the same as JSON for scripts:
 `sources` (per source: `label`, `kind`, `root`, `state`, `files`, `bytes`,
 `quarantined`, `in_review`, `changed`, `chunks_total`, `chunks_done`,
-`offloaded`, and `chunks`, each with its `batch`, `files`, `done` and either
+`offloaded`, `skipped` (the source paths `run --skip-failed` left out), and `chunks`, each with its `batch`, `files`, `done` and either
 the next `step` (and `error` and `log`) or its `quarantine`, `near_and_messaging`,
 `review_folder` and `trash_suggestions` counts), `waiting` (per item: `what`
 is `failed`, `review`, `offload` or `delete-folder`, with `label`,

@@ -580,9 +580,10 @@ def cmd_stage(a):
     exported, ec = exports.scan(root, files) if a.kind in ("drive", "folder") else ({}, {})
     # stage_copy.py: hashed while read, read back, renamed in whole; resumable; a phone or camera one at a time
     workers = CFG["copy_workers"] if a.kind in ("drive", "folder") else 1
-    _, failed, resumed = stage_copy.stage_files(files, raw, bdir(a.batch), workers, prog.tick)
+    _, failed, resumed = stage_copy.stage_files(files, raw, bdir(a.batch), workers, prog.tick, a.skip_failed)
+    gave_up = stage_copy.load_skipped(bdir(a.batch))  # --skip-failed: failed twice, never staged
     for path, rel in files:
-        if rel in failed:
+        if rel in failed or rel in gave_up:
             continue
         st = os.stat(path)
         origin = os.path.join(os.path.abspath(a.origin), rel) if a.origin else path
@@ -608,6 +609,8 @@ def cmd_stage(a):
     for k, what in exports.REFUSED.items():  # a symlinked, oversized or non-UTF-8 JSON/CSV: its media get no export date
         if ec.get(k):
             skipped[what] = ec[k]
+    if gave_up:
+        skipped[f"failed the copy twice (--skip-failed; never staged; in {stage_copy.SKIPPED})"] = len(gave_up)
     for k, v in skipped.items():
         print(f"  skipped {v} {k}")
     if failed:  # counts only: the names are in the batch's stage-failed.json
@@ -3740,6 +3743,8 @@ def build_parser(prog=None):
     s.add_argument("--batch", help="batch name (default: <device id>-<YYYYMMDD> from the files' camera details)")
     s.add_argument("--only", metavar="LISTFILE", help="stage only these paths, relative to SOURCE, one per line "
                    "(the queue uses it for its chunks)")
+    s.add_argument("--skip-failed", action="store_true", help="leave out a file whose copy failed twice, "
+                   "source unchanged (a bad sector); it is listed in the batch's stage-skipped.json")
     s.add_argument("--origin", metavar="PHONE", help="the phone or camera the files really came from, when SOURCE "
                    "is an earlier copy of it (so erase --phone can reach it)")
 
