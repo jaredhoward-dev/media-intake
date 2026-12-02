@@ -122,6 +122,15 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   rows, the size slider, a chip's ×, the tile checkbox (a 22 px box in a 44 px
   hit area), the ×N button and text links (a larger hit area around them).
   The selection bar's **Erase** sits apart from Keep and Trash.
+- **Phone layout** (760 px or narrower): a tile is at least 96 px wide
+  whatever the size slider says, so its corner taps (the checkbox top left,
+  ×N top right, the star and Share bottom right) leave its centre clear: a
+  tap at the centre opens the large view and never ticks the tile (the photo
+  is a tap target of its own, so the browser's touch adjustment doesn't move
+  the tap onto the checkbox), and the checkbox's corner still ticks it. The
+  month heading sticks under the header and sits above the checkboxes of the
+  tiles scrolling beneath it (each tile is its own stacking context).
+  Suggested junk shows two columns, Keep and Trash inside each tile.
 - **Selection bar**: **Keep**, **Trash**, **Erase**, **More…** and **Clear**
   (Esc) on one row, down to a 360 px phone, with the count beside them or on a
   line above when there is no room. A narrow bar drops the key hints, and a
