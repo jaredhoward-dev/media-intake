@@ -56,44 +56,46 @@ def caption(path, text):
                 "</rdf:Description></rdf:RDF></x:xmpmeta>\n<?xpacket end='w'?>")
 
 
-class Base(unittest.TestCase):
-    """A library of five photos: two whose kept text says "receipt", one whose caption does, one erased and one
-    trashed whose text and caption say it too."""
+def text_library(home):
+    """A throwaway HOME's state and library: two photos whose kept text says "receipt" (shop.jpg twice, cafe.jpg
+    once), one whose local caption does (cap.jpg), one erased and one trashed whose text and caption say it
+    three times (still on disk, so only their records hide them), and plain.jpg. Returns (env, state, {name:
+    path}, {name: sha256})."""
+    state = os.path.join(home, ".local/share/media-intake")
+    lib = os.path.join(home, "Pictures/library")
+    os.makedirs(state, mode=0o700)
+    env = dict(os.environ, HOME=home, MEDIA_INTAKE_STATE=state, PHOTO_LIBRARY=lib,
+               PERSONAL_FOOTAGE=os.path.join(home, "Videos/personal"),
+               MEDIA_INTAKE_CONFIG=support.write_config(os.path.join(home, "Videos/demo-footage")))
+    env.pop("MEDIA_REVIEW_INTAKE", None)
+    folder = os.path.join(lib, "2026/2026-11")
+    os.makedirs(folder)
+    p = {}
+    for n in ("shop.jpg", "cafe.jpg", "cap.jpg", "erased.jpg", "trashed.jpg", "plain.jpg"):
+        p[n] = os.path.join(folder, n)
+        with open(p[n], "wb") as f:
+            f.write(os.urandom(256))
+    S = {n: sha(x) for n, x in p.items()}
+    ocr_index.add([(S["shop.jpg"], 256, "RECEIPT total 4.20 receipt"), (S["cafe.jpg"], 256, "Cafe receipt"),
+                   (S["erased.jpg"], 256, "receipt receipt receipt"),
+                   (S["trashed.jpg"], 256, "receipt receipt receipt"), (S["plain.jpg"], 256, "platform 9")], state)
+    caption(p["cap.jpg"], "A paper receipt on a table")
+    caption(p["trashed.jpg"], "A receipt")
+    caption(p["erased.jpg"], "A receipt")
+    with open(os.path.join(state, "index.json"), "w") as f:
+        json.dump({x: {"sha": S[n], "size": 256} for n, x in p.items()}, f)
+    with open(os.path.join(state, "erase-log.txt"), "w") as f:
+        f.write(f"2026-11-20 10:00 b1 sha256:{S['erased.jpg']} size:256\n")
+    with open(os.path.join(state, "trashed.json"), "w") as f:
+        json.dump({S["trashed.jpg"]: 256}, f)
+    return env, state, p, S
 
+
+class Base(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(prefix="gallery-text-")
         self.addCleanup(shutil.rmtree, self.d, True)
-        self.home = os.path.join(self.d, "home")
-        self.state = os.path.join(self.home, ".local/share/media-intake")
-        self.lib = os.path.join(self.home, "Pictures/library")
-        os.makedirs(self.state, mode=0o700)
-        self.env = dict(os.environ, HOME=self.home, MEDIA_INTAKE_STATE=self.state, PHOTO_LIBRARY=self.lib,
-                        PERSONAL_FOOTAGE=os.path.join(self.home, "Videos/personal"),
-                        MEDIA_INTAKE_CONFIG=support.write_config(os.path.join(self.home, "Videos/demo-footage")))
-        self.env.pop("MEDIA_REVIEW_INTAKE", None)
-        folder = os.path.join(self.lib, "2026/2026-11")
-        os.makedirs(folder)
-        self.p = {}
-        for n in ("shop.jpg", "cafe.jpg", "cap.jpg", "erased.jpg", "trashed.jpg", "plain.jpg"):
-            self.p[n] = os.path.join(folder, n)
-            with open(self.p[n], "wb") as f:
-                f.write(os.urandom(256))
-        S = {n: sha(p) for n, p in self.p.items()}
-        self.S = S
-        ocr_index.add([(S["shop.jpg"], 256, "RECEIPT total 4.20 receipt"), (S["cafe.jpg"], 256, "Cafe receipt"),
-                       (S["erased.jpg"], 256, "receipt receipt receipt"),
-                       (S["trashed.jpg"], 256, "receipt receipt receipt"), (S["plain.jpg"], 256, "platform 9")],
-                      self.state)
-        caption(self.p["cap.jpg"], "A paper receipt on a table")
-        caption(self.p["trashed.jpg"], "A receipt")
-        caption(self.p["erased.jpg"], "A receipt")
-        with open(os.path.join(self.state, "index.json"), "w") as f:
-            json.dump({p: {"sha": S[n], "size": 256} for n, p in self.p.items()}, f)
-        # flagged since their text was kept: one erased, one trashed (still on disk, so only the record hides it)
-        with open(os.path.join(self.state, "erase-log.txt"), "w") as f:
-            f.write(f"2026-11-20 10:00 b1 sha256:{S['erased.jpg']} size:256\n")
-        with open(os.path.join(self.state, "trashed.json"), "w") as f:
-            json.dump({S["trashed.jpg"]: 256}, f)
+        self.env, self.state, self.p, self.S = text_library(os.path.join(self.d, "home"))
 
 
 class Find(Base):
