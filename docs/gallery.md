@@ -46,7 +46,7 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   plugin tab; quick views **Favorites** (below), **Added in the last 30
   days** = filed into the library in the last 30 days, by the file's inode
   change time, Possible child = `Review|child-in-shot`,
-  Untagged, **Dates to check** (below); then **Events** with counts, the eight largest and "All N events";
+  Untagged, **Dates to check** (below), **On this day** (below); then **Events** with counts, the eight largest and "All N events";
   then **Places** (below); then, only once people and pets recognition has a store, **People & Pets**:
   each person and pet you named with the number of items tagged with the
   name and a pencil for its name menu, and **Name faces & pets** with "N to
@@ -386,6 +386,20 @@ page's own handlers and fails when the list leaves one out.
 - **Plugin tabs**: any view a plugin adds through `gallery_views()`, with its
   routes under `/plugin/<id>/` ([plugins.md](plugins.md)).
 
+- **On this day**: the photos and videos taken on today's date in past
+  years, under a heading per year, newest first (`day=today` on
+  `/api/list`, or `day=YYYY-MM-DD` to stand on another date; the sidebar
+  count is today's). It filters through the same `App.matches` as every
+  other view, so flagged, quarantined, erased, trashed and gone items are
+  hidden the same way, and it combines with the filters and search. The date
+  is the one the gallery shows for each item (below): a sidecar date, as
+  fix-dates or Fix date leaves it, wins over the file name. Rules, in
+  `media_intake/on_this_day.py`: "today" is the local date of the machine
+  the gallery runs on, and an item's date is its wall-clock time as taken
+  (no time-zone conversion); this year's items are left out; a Feb 29 item
+  shows on Feb 29 in a leap year and on Feb 28 in other years. A file dated
+  only by a `YYYY-MM` folder gets the 1st of the month (below), so it shows
+  on the 1st.
 - **Burst stacks** (Library and the filtered timeline): below.
 
 Dates come from the sidecar's `XMP-exif:DateTimeOriginal`, else the file
@@ -1306,6 +1320,12 @@ look-alike, and an unreadable `event-names.json` never overwritten (409).
 `ShareOpenGuardTest` runs `open_share` in-process with Popen, `shutil.which`
 and the job status mocked: the argument list, a folder outside or nested
 under `--share-out`, `..` in it, a running job, and no `xdg-open`.
+
+`tests/test_on_this_day.py`: On this day's rules (past years only, Feb 29 on Feb 28 of a year without one,
+the local date), the `day=` filter in `App.matches`, and a real server: `/api/list?day=YYYY-MM-DD` newest year
+first, a sidecar date winning over the file name, an erased file hidden, a bad `day` matching nothing, and the
+sidebar count (`/api/facets` `counts.day`). `tests/browser/test_browser_gallery_onthisday.py`: the sidebar
+entry's count, the view's title, a heading per year, and back to Library.
 
 `tests/test_gallery_dates.py`: Dates to check over the real check-dates' report (the sidebar count, the
 groups in order, each tile's suggestion, `dates=<kind>`), Fix date by the suggestion, a set date and a shift
