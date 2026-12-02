@@ -1163,6 +1163,19 @@ versions wrote), and `verify-gone` reports any one still there as STILL
 PRESENT. Previews of formats a browser can't show are made in memory, never on
 disk. Safe to delete the whole folder at any time; it rebuilds.
 
+RAW photos (DNG, GoPro GPR) are drawn from the preview JPEG the file already
+embeds (`raw_preview.py`): exiftool reads `PreviewImage`, `JpgFromRaw` and
+`OtherImage` in one run (an argument list, never a shell string), the largest
+valid JPEG is turned upright by the RAW's own orientation, scaled to at most
+1600 px and cached, without its metadata, as
+`~/.cache/media-intake/thumbs/<sha256>-raw.jpg` (file 0600). The thumbnail and
+the large view's preview are made from that file. The sensor data is never
+decoded and the original is only read. Like the thumbnails it is keyed by
+content, so `trash`, `forget` and `erase` delete it, `verify-gone` reports it
+and `prune-cache` removes it once no library copy has that content. Without
+exiftool, or with no JPEG embedded, a RAW file shows what Pillow or ffmpeg can
+make of it, or the placeholder.
+
 ### Pruning the cache
 
 Rotating keeps the old turn, so a photo can hold up to four thumbnails plus
@@ -1175,7 +1188,7 @@ their size); `media-intake prune-cache` deletes:
   served now;
 - a `<sha256>-r<turn>.jpg` when no library copy of that content shows that
   turn (the sidecar's orientation on top of the file's own, as above);
-- every thumbnail, `proxies/<sha256>.mp4` and `proxies/<sha256>.failed` (the
+- every thumbnail, RAW preview (`<sha256>-raw.jpg`), `proxies/<sha256>.mp4` and `proxies/<sha256>.failed` (the
   record that no proxy could be made) of content no longer in the library. A
   proxy or record of content still there is kept.
 
@@ -1188,7 +1201,7 @@ a file can't be read, what the library holds is unknown: only the legacy
 thumbnails go, and the summary says why.
 
 Only names the gallery writes are touched (`<sha256>.jpg`,
-`<sha256>-r<0|90|180|270>.jpg`, `<sha256>.mp4`, `<sha256>.failed`), and only
+`<sha256>-r<0|90|180|270>.jpg`, `<sha256>-raw.jpg`, `<sha256>.mp4`, `<sha256>.failed`), and only
 regular files: a symlink under one of those names is never followed or
 removed (the summary counts it), and a folder in the cache path that is a symlink is not entered.
 Temporary files and the proxy work folders (`proxies/.work-*`) are left alone
