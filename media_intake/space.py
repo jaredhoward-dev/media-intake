@@ -23,7 +23,8 @@ Read-only: it deletes, moves and writes nothing, and takes no lock. Its sections
 The library is what the gallery lists (gallery.scan_library): never the state folder, a file scan flagged,
 quarantine, an erased file's content, nor a photo held for the records inbox. A trashed file is gone, so it
 is not listed either. Sections can overlap (a Suggested junk file may also be a copy), so their totals are
-never added up. docs/gallery.md, "Free up space".
+never added up. The gallery's Free up space page shows the same sections (for_gallery). docs/gallery.md,
+"Free up space".
 """
 import argparse, collections, json, os, sys
 
@@ -110,9 +111,10 @@ def review_folders(state=None):
     return sorted(out, key=lambda r: (-r["bytes"], r["batch"]))
 
 
-def junk(items):
-    """[(item, [reason words])] of Suggested junk at the gallery's default Junk score, largest first."""
-    app = gallery.App(items)
+def junk(items, app=None):
+    """[(item, [reason words])] of Suggested junk at the gallery's default Junk score, largest first. app: the
+    running gallery's App (its Free up space page), else one is made over items."""
+    app = app or gallery.App(items)
     words = gallery.WORDS["why"]
     out = [(it, sorted(words.get(w, w) for w in app.junk_why(it, gallery.SUGGEST_MIN)))
            for it in items if app.suggested(it)]
@@ -181,6 +183,43 @@ def report(top=TOP):
                   list=[entry(it, why=why) for it, why in cut(sug)]),
         cache=cache(items),
     )
+
+
+SECTIONS = ("videos", "copies", "near")  # the sections the gallery lists as a grid (App.listing's space filter)
+
+
+def for_gallery(app):
+    """The gallery's Free up space page (GET /api/space): the report's sections over the gallery's own items, minus
+    any trashed this session, each with sizes as words and, for videos, copies and near, the item ids the grid lists
+    (largest first; copies set by set). The same functions as report(), so the page and `space` agree. Changes
+    nothing. Returns (page, {section: [[id, ...], ...]}): one list per copy set, one per item otherwise."""
+    live = [it for it in app.items if not it["gone"]]
+    ids = lambda xs: [[app.by_path[it["path"]]] for it in xs]  # noqa: E731
+    videos = sorted((it for it in live if it["media"] == "video"), key=lambda it: (-it["size"], it["path"]))
+    copies = exact_copies(live)
+    near = near_copies(live)
+    review = review_folders()
+    sug = junk(live, app)
+    ca = cache(live)
+    lists = dict(videos=ids(videos), copies=[[app.by_path[it["path"]] for it in s] for s in copies], near=ids(near))
+    vb = sum(it["size"] for it in videos)
+    cf = sum(s[0]["size"] * (len(s) - 1) for s in copies)
+    nf = sum(it["size"] for it in near)
+    rf = sum(r["bytes"] for r in review)
+    jf = sum(it["size"] for it, _ in sug)
+    page = dict(
+        library=dict(files=len(live), bytes=sum(it["size"] for it in live),
+                     size=human(sum(it["size"] for it in live))),
+        videos=dict(files=len(videos), bytes=vb, size=human(vb)),
+        copies=dict(sets=len(copies), extra=sum(len(s) - 1 for s in copies), frees=cf, size=human(cf)),
+        near=dict(files=len(near), frees=nf, size=human(nf)),
+        junk=dict(files=len(sug), frees=jf, size=human(jf)),
+        review=dict(batches=len(review), files=sum(r["files"] for r in review), frees=rf, size=human(rf),
+                    list=[dict(r, size=human(r["bytes"])) for r in review]),
+        cache=dict(ca, size=human(ca["thumbnails"]["bytes"] + ca["proxies"]["bytes"]),
+                   prune_size=human(ca["prune"]["bytes"])),
+    )
+    return page, lists
 
 
 def plural(n, word):

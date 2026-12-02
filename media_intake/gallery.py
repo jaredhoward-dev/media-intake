@@ -18,7 +18,7 @@ erase-everywhere path), my tags, Rotate (XMP-tiff:Orientation in the sidecar
 only), Set event, all on one item or a selection, and Share (share-safe copies: intake.py
 share-copy into a new folder under --share-out, default ~/Pictures/share-safe, as a
 job, then that folder opened in the file manager; also on each tile and in the large view). A left sidebar holds the views with counts (/api/facets): Library, Trash
-suggestions, any tab a plugin adds (plugins.py gallery_views(), docs/plugins.md),
+suggestions, Free up space (space.py's report, read-only; its lists open in the grid), any tab a plugin adds (plugins.py gallery_views(), docs/plugins.md),
 the quick views Favorites, Added in the last 30 days, Possible child, Untagged, Dates to check (check-dates'
 report, datecheck.py; Fix date writes through fix-dates' code, undoable), and the Events (Event|
 tags; rename and merge rewrite only those, in the sidecars that have them; each shown by
@@ -112,6 +112,14 @@ SUGGEST_MIN = vlm_trash.TRASH_MIN  # Suggested junk's line for a vision-check ve
 WHY_LABEL, WHY_COPY, WHY_BEST = "label", "copy", "not-best"
 BEST_COVER, NOT_BEST = "AI|bestshot/cover", "AI|bestshot/not-best"  # best_shot.py's tags (best_shot.COVER, NOT_BEST)
 OPENER = "xdg-open"  # the desktop's default app (found on PATH): media the browser can't decode, a Share's folder
+# Free up space (space.py): the note over the grid when a section's files are listed (the space filter)
+SPACE_NOTES = {
+    "videos": "Free up space: the library's videos, largest first. Trash or Erase what you don't need.",
+    "copies": "Free up space: exact copies, each set side by side, the biggest saving first. Keep one of each and "
+              "Trash the rest.",
+    "near": "Free up space: files apply set aside as near-duplicates that were kept into the library since, largest "
+            "first.",
+}
 RECENT_DAYS = 30  # "Added in the last 30 days": filed into the library in the last N days (inode change time)
 UNDO_KEEP = 50  # the last N undoable actions (Keep, Favorite, my tags, Rotate, Set event) this server can still undo
 # Share-safe export (intake.py share-copy --out): each export gets a new dated folder under this one.
@@ -940,7 +948,10 @@ WORDS = {
     # filter sections and their chips
     "filter": {"kind": "Kind", "ym": "When", "project": "Project", "source": "Source", "place": "Place",
                "event": "Event", "label": "Looks like", "mine": "My tag", "review": "Flags", "ai": "Junk check",
-               "used": "Used", "added": "Added", "myplace": "My place", "dates": "Date check", "who": "Person or pet"},
+               "used": "Used", "added": "Added", "myplace": "My place", "dates": "Date check", "who": "Person or pet",
+               "space": "Free up space"},
+    # Free up space's sections (the space filter's values), as its page and the filter chip name them
+    "space": {"videos": "Largest videos", "copies": "Exact copies", "near": "Near-copies kept in the library"},
     # a tool tag's namespace, shown as "<word>: <value>" in the large view (Owner| is not shown there:
     # the Details row says "Marked Keep")
     "ns": {"Project": "Project", "Source": "Source", "Event": "Event", "Place": "Place", "Label": "Looks like",
@@ -956,7 +967,7 @@ WORDS = {
     "job": {"trash": "Trash", "erase": "Erase", "share": "Share",
             "forget": "Erase", "share-copy": "Share"},
     # the sidebar views
-    "view": {"lib": "Library", "sug": "Suggested junk", "fav": "Favorites",
+    "view": {"lib": "Library", "sug": "Suggested junk", "space": "Free up space", "fav": "Favorites",
              "recent": f"Added in the last {RECENT_DAYS} days", "child": "Possible child", "untagged": "Untagged",
              "dates": "Dates to check", "names": "Name faces and pets"},
     # Dates to check's groups: check-dates' kinds (datecheck.TITLES)
@@ -1666,6 +1677,7 @@ class App:
         self.text_checked = threading.Event()
         self.stop = threading.Event()
         self.rec = Rec()  # people and pets: off until the recognition store exists
+        self.space_lists = None  # Free up space: {section: [[id, ...], ...]} as space.for_gallery last listed them
 
     # ---------------------------------------------- semantic search availability
     def check_text(self):
@@ -2070,7 +2082,12 @@ class App:
         ids = None
         q = (f.get("q") or "").strip()[:200]
         sim = f.get("similar")
-        if sim not in (None, ""):
+        if f.get("space"):  # Free up space: one section's files, largest first (a search narrows it by words)
+            ids, ranked = self.space_ids(f["space"]), True
+            words = q.casefold().split()
+            ids = [i for i in ids if self.live(i) and self.text_match(self.items[i], words)]
+            note = SPACE_NOTES.get(f["space"])
+        elif sim not in (None, ""):
             try:
                 si = int(sim)
             except ValueError:
@@ -2143,6 +2160,29 @@ class App:
         out = dict(total=len(ids), items=page, note=note, ranked=ranked)
         if junk is not None:
             out["junk"] = junk
+        return out
+
+    def space(self):
+        """Free up space (GET /api/space): the `space` report's sections over these items (space.for_gallery);
+        keeps each section's ids for the grid's space filter. Read-only."""
+        import space  # here: space imports gallery
+        page, lists = space.for_gallery(self)
+        with self.lock:
+            self.space_lists = lists
+        return page
+
+    def space_ids(self, section):
+        """The grid's space filter: a section's ids, largest first, as Free up space last listed them (listed
+        now if it hasn't been). A copy set with one file left in the library is no longer a copy, so it drops."""
+        if section not in ("videos", "copies", "near"):
+            return []
+        if self.space_lists is None:
+            self.space()
+        out = []
+        for group in self.space_lists.get(section, []):
+            live = [i for i in group if self.live(i)]
+            if section != "copies" or len(live) > 1:
+                out += live
         return out
 
     def matching(self, f):
@@ -3204,6 +3244,9 @@ class Handler(R.Handler):
         elif path == "/api/list":
             app.sync()
             self.json(200, app.listing(f))
+        elif path == "/api/space":  # Free up space: the report's sections (read-only; the grid acts on them)
+            app.sync()
+            self.json(200, app.space())
         elif path == "/api/matching":  # Select all N matching: every match's id, beyond the pages loaded
             app.sync()
             try:
@@ -3907,6 +3950,12 @@ dl.dt dd{margin:0;word-break:break-word}
 @media (max-width:760px){#viewer.on{display:block;overflow-y:auto;overscroll-behavior:contain}#stage{height:88vh;height:88dvh}#info{width:auto;overflow:visible;border-left:0;border-top:1px solid #2a2b31}#media{inset:8px}.arrow{width:36px;height:52px}
  #vclose{position:fixed;top:8px;right:8px;z-index:6;width:44px;height:44px;background:rgba(0,0,0,.6);color:#fff}}
 
+/* ---------------------------------------------------------------- Free up space (in #plugin): read-only sections */
+#space{padding:16px 24px 40px;max-width:760px;display:flex;flex-direction:column;gap:14px}
+#space h2{margin:0;font-size:20px}#space p{margin:0}
+.spsec{padding:12px 14px;background:var(--card);border-radius:10px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.spsec h3{margin:0;font-size:16px}.spsec ul{margin:0;padding-left:18px}.spsec code{overflow-wrap:anywhere}
+
 /* ---------------------------------------------------------------- people and pets: the naming view (in #plugin) */
 #names{padding:16px 24px 40px;display:flex;flex-direction:column;gap:14px;min-width:0}
 #names>.note{margin:0;padding:0}
@@ -4047,6 +4096,7 @@ dl.dt dd{margin:0;word-break:break-word}
  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
  <symbol id="i-lib" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+ <symbol id="i-disk" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="2.5"/><path d="M4.5 6v12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V6M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></symbol>
  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/></symbol>
  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
@@ -4075,6 +4125,7 @@ dl.dt dd{margin:0;word-break:break-word}
  <nav id="views" aria-label="Views">
   <button type="button" class="nv" data-v="lib" title="Library"><svg class="ic"><use href="#i-lib"/></svg><span class="lbl">Library</span><span class="rl" aria-hidden="true">Library</span><span class="ct" id="c-lib"></span></button>
   <button type="button" class="nv" data-v="sug" title="Suggested junk"><svg class="ic"><use href="#i-trash"/></svg><span class="lbl">Suggested junk</span><span class="rl" aria-hidden="true">Junk</span><span class="ct" id="c-sug"></span></button>
+  <button type="button" class="nv" data-v="space" title="Free up space: what takes room, and lists to act on"><svg class="ic"><use href="#i-disk"/></svg><span class="lbl">Free up space</span><span class="rl" aria-hidden="true">Space</span></button>
   <div id="ptabs"></div>
   <div class="nvhead">Quick views</div>
   <button type="button" class="nv" data-v="fav" title="Favorites"><svg class="ic"><use href="#i-star"/></svg><span class="lbl">Favorites</span><span class="rl" aria-hidden="true">Favorites</span><span class="ct" id="c-fav"></span></button>
@@ -4222,7 +4273,7 @@ let F={aimin:"0.7"};
 // Suggested junk's own narrowing (the bar above its grid): Why (a reason) and the vision check's Junk score floor
 const JLINE="0.7",JMINS=[["0.9","0.9 or more"],["0.8","0.8 or more"],[JLINE,"0.7 or more (default)"],["0.5","0.5 or more"],["0.3","0.3 or more"],["0","Any score"]];
 let J={why:"",min:JLINE};
-const ACTIVE=["kind","ym","project","source","place","myplace","event","label","mine","review","ai","used","added","dates","who"];
+const ACTIVE=["kind","ym","project","source","place","myplace","event","label","mine","review","ai","used","added","dates","who","space"];
 // internal names -> the words shown: gallery.py WORDS, the one place (no Owner|, Review|, Label| in the page's text)
 const WORDS=__WORDS__;
 const NAMES=WORDS.filter;
@@ -4239,7 +4290,7 @@ function plainTag(t){if(Object.prototype.hasOwnProperty.call(WORDS.tag,t))return
  return (WORDS.ns[ns]||ns)+": "+v.split("|").join(" › ")}
 VIEWS.forEach(v=>{TITLES["p-"+v.id]=v.title});
 const activeKeys=()=>ACTIVE.filter(k=>F[k]);
-const plugView=()=>view.startsWith("p-")||view==="names";  // not the grid: a plugin's tab, or naming faces and pets
+const plugView=()=>view.startsWith("p-")||view==="names"||view==="space";  // not the grid: a plugin's tab, naming faces and pets, or Free up space
 async function api(path,body){const o={credentials:"same-origin"};if(body!==undefined){o.method="POST";o.headers={"Content-Type":"application/json","X-CSRF":CSRF};o.body=JSON.stringify(body)}
  const r=await fetch(path,o);let j={};try{j=await r.json()}catch(e){}
  if(!r.ok){const er=new Error(j.error||("HTTP "+r.status));er.busy=!!j.busy;er.status=r.status;throw er}return j}
@@ -4251,7 +4302,7 @@ function monthName(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLoca
 function monthOnly(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLocaleString(undefined,{month:"long"})}
 function chipVal(k){const v=F[k];if(k==="kind")return v==="photo"?"Photos":"Videos";if(k==="ym")return v.length===4?v:monthName(v);if(k==="review")return REVIEW[v]||v;
  if(k==="ai")return v==="trash"?WORDS.score+" ≥ "+(+F.aimin||0).toFixed(2):AIV[v]||v;if(k==="used")return v==="used"?"in a post":(F.days?"not in "+F.days+" days":"never");
- if(k==="added")return "last "+v+" days";if(k==="myplace")return plName(v);if(k==="dates")return v==="all"?"all":WORDS.dates[v]||v;if(k==="who")return whoName(v);if(k==="event")return evLabel(v);return v}
+ if(k==="added")return "last "+v+" days";if(k==="myplace")return plName(v);if(k==="dates")return v==="all"?"all":WORDS.dates[v]||v;if(k==="space")return WORDS.space[v]||v;if(k==="who")return whoName(v);if(k==="event")return evLabel(v);return v}
 // ---------------------------------------------------------------- sidebar: layout
 const mqPhone=matchMedia("(max-width:760px)");let railPref=LS.get("rail","0")==="1",drawer=false;
 function layout(){const ph=mqPhone.matches,col=ph?!drawer:railPref;document.body.classList.toggle("collapsed",col);document.body.classList.toggle("overlay",ph&&drawer);
@@ -4682,7 +4733,7 @@ async function more(){if(loading||done||failed||plugView())return;loading=true;c
 let junkSeen=null;
 function paintCount(){const jk=view==="sug"?junkSeen:null;$("#count").textContent=jk&&jk.unfiltered!==total?fmt(jk.unfiltered)+" suggested, "+fmt(total)+" shown with your filters"
  :fmt(total)+(total===1?" item":" items")+(view==="sug"?" suggested":"")}
-function groupKey(it){if(F.dates&&it.dq&&view==="lib")return it.dq;return ranked?(view==="sug"?"Most likely junk first":"Best matches first"):it.mo}
+function groupKey(it){if(F.dates&&it.dq&&view==="lib")return it.dq;return ranked?(view==="sug"?"Most likely junk first":F.space==="copies"?"Copies side by side, biggest saving first":F.space?"Largest first":"Best matches first"):it.mo}
 function render(start){const L=$("#list");let sec=L.lastElementChild,g=sec&&sec.querySelector(".grid"),gk=sec?sec.dataset.k:null;
  for(let n=start;n<items.length;n++){const it=items[n],k=groupKey(it);
   if(k!==gk){sec=el("section");sec.dataset.k=k;sec.append(el("h2","month",ranked?k:monthName(k)));g=el("div","grid");sec.append(g);L.append(sec);gk=k}
@@ -5239,18 +5290,38 @@ document.addEventListener("keydown",ev=>{const tg=ev.target,modal=isOn("#modal")
  // F: the selection, or with none the focused tile
  if(k==="f"||k==="F"){const t=sel.size?null:tg.closest&&tg.closest(".tile");const ids=sel.size?selIds():t&&!t.hidden?[+t.id.slice(1)]:[];if(!ids.length)return;ev.preventDefault();favToggle(ids);return}
  if(!sel.size)return;if(k==="k"||k==="K")keepSel();else if(k==="t"||k==="T")askTrash(selIds());else if(k==="e"||k==="E")askErase(selIds());else if(k==="Escape"){sel.clear();paintSel()}else return;ev.preventDefault()});
+// ---------------------------------------------------------------- Free up space (GET /api/space)
+/* The `space` report's sections, read-only. Each list opens in the grid (the space filter: a chip you can clear) or
+   in Suggested junk, where Keep, Trash and Erase ask as everywhere; review folders and the cache are terminal steps. */
+let sgen=0;
+function spaceOpen(sec){F={aimin:F.aimin,space:sec};$("#q").value="";setView("lib")}
+async function renderSpace(P){const g=++sgen;P.append(el("p","empty","Measuring what takes room…"));let j;
+ try{j=await api("/api/space")}catch(e){if(g===sgen&&view==="space")P.replaceChildren(el("p","warn","Free up space didn't load: "+e.message));return}
+ if(g!==sgen||view!=="space")return;const W=WORDS.space,box=el("div");box.id="space";P.replaceChildren(box);
+ box.append(el("h2",null,WORDS.view.space),el("p",null,"What takes room in your library ("+plural(j.library.files,"file")+", "+j.library.size+") and how much each clean-up would free. This page changes nothing: open a list, then Keep, Trash or Erase there as usual. Lists can overlap (a junk photo may also be a copy), so their sizes are not added up."));
+ const sec=(id,title,line,label,fn,cmds)=>{const s=el("section","spsec");s.dataset.sec=id;s.append(el("h3",null,title),el("p",null,line));
+  if(cmds&&cmds.length){const u=el("ul");cmds.forEach(c=>{const li=el("li");li.append(el("code",null,c[0]));if(c[1])li.append(" ("+c[1]+")");u.append(li)});s.append(u)}
+  if(fn){const b=el("button","btn",label);b.type="button";b.onclick=fn;s.append(b)}box.append(s)};
+ const v=j.videos,c=j.copies,n=j.near,k=j.junk,r=j.review,ca=j.cache,px=ca.proxies.files;
+ sec("videos",W.videos,plural(v.files,"video")+", "+v.size+" together.","Show them, largest first",v.files?()=>spaceOpen("videos"):null);
+ sec("copies",W.copies,plural(c.sets,"set")+", "+fmt(c.extra)+" extra; keeping one of each frees "+c.size+".","Show the copies side by side",c.sets?()=>spaceOpen("copies"):null);
+ sec("near",W.near,plural(n.files,"file")+" apply set aside as a near-duplicate and you kept since: "+n.size+".","Show them",n.files?()=>spaceOpen("near"):null);
+ sec("junk",WORDS.view.sug,plural(k.files,"file")+" at the default Junk score: "+k.size+".","Open "+WORDS.view.sug,k.files?()=>{J={why:"",min:JLINE};setView("sug")}:null);
+ sec("review","Review folders",plural(r.files,"file")+" (near-duplicates and junk) set aside, "+r.size+". They are not in the library; each batch's folder is freed in a terminal:",null,null,r.list.map(b=>["media-intake purge-review "+b.batch+" --yes",b.size]));
+ sec("cache","Gallery cache",plural(ca.thumbnails.files,"thumbnail")+" and "+fmt(px)+" video "+(px===1?"proxy":"proxies")+", "+ca.size+". prune-cache would free "+ca.prune_size+" ("+plural(ca.prune.files,"file")+" nothing shows any more):",null,null,[["media-intake prune-cache",""]])}
 // ---------------------------------------------------------------- views (plugin tabs go in the sidebar, after the built-in ones)
 VIEWS.forEach(v=>{const b=el("button","nv");b.type="button";b.dataset.v="p-"+v.id;b.title=v.title;b.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-plug"/></svg>');const rl=el("span","rl",v.title);rl.setAttribute("aria-hidden","true");b.append(el("span","lbl",v.title),rl);$("#ptabs").append(b)});
 function setView(v){view=v;simId=null;sugFocus=v==="sug";document.body.dataset.view=v;const plug=plugView();
  $("#list").hidden=plug;$("#sentinel").hidden=plug;$("#plugin").hidden=!plug;$("#filters").hidden=plug;$(".sb-search").hidden=plug;$("#tsizew").hidden=plug;$("#csizew").hidden=v!=="names";closeZoom();
  if(plug){sel.clear();paintSel();$("#count").textContent="";setNote("");$("#helpb").hidden=true;syncUI();const id=v.slice(2),P=$("#plugin"),pv=window.mediaIntakeViews[id];P.replaceChildren();
   if(v==="names"){RV.show=RV.show||"todo";renderNames();return}
+  if(v==="space"){renderSpace(P);return}
   if(!pv||typeof pv.render!=="function"){P.append(el("p","warn","Plugin view "+id+" has no render()"));return}
   pv.render(P,{el,api:(p,b)=>api("/plugin/"+id+"/"+p,b),media:p=>"/plugin/"+id+"/media/"+p})}
  else{syncUI();reset()}}
 $$(".nv[data-v]").forEach(b=>b.onclick=()=>{const v=b.dataset.v;
  if(v==="lib"){if(QUICK.includes(navActive()))F={aimin:F.aimin};setView("lib")}
- else if(v==="sug"||v.startsWith("p-")||v==="names"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};setView(v)}
+ else if(v==="sug"||v.startsWith("p-")||v==="names"||v==="space"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};setView(v)}
  else{F={aimin:F.aimin};if(v==="recent")F.added=String((facets&&facets.recent_days)||30);if(v==="child")F.review="child-in-shot";if(v==="untagged")F.review="untagged";if(v==="fav")F.review="favorite";if(v==="dates")F.dates="all";$("#q").value="";setView("lib")}
  if(mqPhone.matches&&drawer){drawer=false;layout()}});
 let qt=null;$("#q").oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{simId=null;syncUI();reset()},500)};

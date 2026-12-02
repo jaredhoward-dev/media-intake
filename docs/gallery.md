@@ -42,8 +42,8 @@ without one" (`/api/facets` gives `drive`, the mount or null).
 
 - **Left sidebar** (its own scroll; the menu button collapses it to an icon
   rail, remembered per browser; at phone width it is a rail by default and
-  opens as a drawer): the views with counts (Library, Suggested junk, any
-  plugin tab; quick views **Favorites** (below), **Added in the last 30
+  opens as a drawer): the views with counts (Library, Suggested junk,
+  **Free up space** (below), any plugin tab; quick views **Favorites** (below), **Added in the last 30
   days** = filed into the library in the last 30 days, by the file's inode
   change time, Possible child = `Review|child-in-shot`,
   Untagged, **Dates to check** (below); then **Events** with counts, the eight largest and "All N events";
@@ -1097,7 +1097,25 @@ added up. Each list shows the 10 largest; `--top N` changes that (`--top 0`
 lists every one) and `--json` prints one object for scripts. Paths under your
 home folder show as `~/...`. Acting on it is up to you: the gallery's
 Suggested junk view, `trash FILE... --yes`, `purge-review`, `prune-cache`.
-Links from the report into the gallery are not done yet (ROADMAP).
+
+The gallery's **Free up space** page (sidebar, after Suggested junk; `GET
+/api/space`) shows the same report, made by the same functions in
+`space.py` over the gallery's own items (so never a flagged, erased or
+held file, nor one trashed while the page was open). It changes nothing:
+each section says how much it holds or would free and opens the files where
+you act on them with the usual Keep, Trash and Erase (each asking as always):
+
+- **Largest videos**, **Exact copies** and **Near-copies kept in the
+  library**: a button lists the section in the grid, largest first (copies
+  set by set, side by side), with a **Free up space** filter chip; clearing
+  it (×, or Clear filters) goes back to the library. The other filters,
+  Select all and a word search narrow it as anywhere. A copy set with one
+  file left is no longer listed. The lists are those of the last time the
+  page was opened: open it again to measure anew.
+- **Suggested junk**: a button opens that view at its default Junk score.
+- **Review folders** and **Gallery cache** are not in the library, so they
+  have no list: the page shows the `purge-review BATCH --yes` and
+  `prune-cache` commands to run in a terminal.
 
 ## Video proxies (HEVC in the browser)
 
@@ -1280,6 +1298,12 @@ look-alike, and an unreadable `event-names.json` never overwritten (409).
 `ShareOpenGuardTest` runs `open_share` in-process with Popen, `shutil.which`
 and the job status mocked: the argument list, a folder outside or nested
 under `--share-out`, `..` in it, a running job, and no `xdg-open`.
+
+`tests/test_gallery_space.py`: Free up space in the gallery, in-process (no server) on a synthetic
+library: the page's sections and sizes agree with `space --json`, each section's grid list (largest first,
+copies set by set), a flagged file in none of them, a trashed file leaving its list and a copy set with one
+file left dropped, the space filter combined with Kind, an unknown section listing nothing, and the page
+changing no file.
 
 `tests/test_gallery_dates.py`: Dates to check over the real check-dates' report (the sidebar count, the
 groups in order, each tile's suggestion, `dates=<kind>`), Fix date by the suggestion, a set date and a shift
