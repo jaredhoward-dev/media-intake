@@ -875,6 +875,11 @@ own path ([records.md](records.md)).
   The text index of photos (`<state>/ocr-text.db`, [search.md](search.md),
   "Text in photos") is dropped the same way, by sha256, and `verify-gone`
   fails while a row of erased content is left.
+- **Plugins.** After the deletes, `erase`, `forget` and `sweep-erased --yes`
+  call each plugin's `after_erase(shas, paths)`, and `trash --yes` its
+  `after_trash`, so a plugin drops its own records ([plugins.md](plugins.md)).
+  A plugin that fails never stops the erase; the coverage report lists it
+  under "left".
 - **verify-gone.** The erase log keeps checksum and size, no names, so
   `verify-gone [BATCH]` repeats the sweep read-only and exits 1 if anything is
   left (including orphaned sidecars, gallery thumbnails and gallery video
