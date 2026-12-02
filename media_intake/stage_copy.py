@@ -14,6 +14,13 @@ without reading the source again. A staged copy without a record (staged before 
 lost) is kept only when its size and sha256 equal the source's. Anything left in stage-part/ is an interrupted
 copy and is removed at the start of the next stage.
 
+Skip after a repeated failure (opt-in, skip_failed): every failure is counted in <batch>/stage-attempts.json by
+rel with the source's size and mtime (a changed source starts again at one). With skip_failed, a file that fails
+for the second time with the same size and mtime (a bad sector, say) is moved to <batch>/stage-skipped.json
+(its source path, size, mtime, reason) instead of failing the stage: it is never staged, so it is in no
+manifest and nothing downstream (plan, apply, offload) ever sees it. A later verified copy of it takes it off
+both lists. Without skip_failed nothing is skipped: every failure fails the stage, as before.
+
 Copies run on a small thread pool (config `drive.copy_workers`, default 2) for drive and folder sources; a phone
 (MTP) or camera is copied one file at a time.
 """
@@ -22,6 +29,9 @@ import concurrent.futures, contextlib, errno, hashlib, json, os, threading
 PART_DIR = "stage-part"
 JOURNAL = "stage-verified.jsonl"
 FAILED = "stage-failed.json"
+ATTEMPTS = "stage-attempts.json"
+SKIPPED = "stage-skipped.json"
+SKIP_AFTER = 2  # failed attempts of the same file (same size and mtime) before skip_failed may skip it
 CHUNK = 1 << 20
 
 
@@ -161,9 +171,64 @@ class Stager:
         return sha, False
 
 
-def stage_files(files, raw, batch_dir, workers=1, tick=None):
+def _load_json(p):
+    try:
+        with open(p, encoding="utf-8", errors="surrogateescape") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def _save_json(p, obj):
+    """Write obj to p (0600) in one rename; an empty obj removes p."""
+    if not obj:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(p)
+        return
+    tmp = p + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+        json.dump(dict(sorted(obj.items())), f, indent=1, ensure_ascii=False)
+    os.replace(tmp, p)
+
+
+def load_skipped(batch_dir):
+    """{rel: {src, size, mtime_ns, reason, attempts}} of the files stage skipped after repeated failures."""
+    return _load_json(os.path.join(batch_dir, SKIPPED))
+
+
+def _settle(files, shas, failed, batch_dir, skip_failed):
+    """Count this run's failures per file and source version; with skip_failed move each file that failed
+    SKIP_AFTER times, the source unchanged, from failed to the skipped record. Returns the new skipped dict."""
+    attempts = _load_json(os.path.join(batch_dir, ATTEMPTS))
+    skipped = load_skipped(batch_dir)
+    paths = dict((rel, path) for path, rel in files)
+    for rel in shas:  # copied and verified now: no longer failing or skipped
+        attempts.pop(rel, None)
+        skipped.pop(rel, None)
+    for rel in list(failed):
+        try:
+            st = os.stat(paths[rel])
+            ver = (st.st_size, st.st_mtime_ns)
+        except OSError:
+            ver = None  # the source is gone or unreadable: no version to compare, never skipped
+        prev = attempts.get(rel) or {}
+        n = prev.get("count", 0) + 1 if ver and (prev.get("size"), prev.get("mtime_ns")) == ver else 1
+        attempts[rel] = dict(size=ver and ver[0], mtime_ns=ver and ver[1], count=n, reason=failed[rel])
+        if skip_failed and ver and n >= SKIP_AFTER:
+            skipped[rel] = dict(src=paths[rel], size=ver[0], mtime_ns=ver[1], reason=failed.pop(rel), attempts=n)
+        else:
+            skipped.pop(rel, None)  # failing now without the skip: a failure again, as by default
+    _save_json(os.path.join(batch_dir, ATTEMPTS), attempts)
+    _save_json(os.path.join(batch_dir, SKIPPED), skipped)
+    return skipped
+
+
+def stage_files(files, raw, batch_dir, workers=1, tick=None, skip_failed=False):
     """Stage [(path, rel)] into raw/. Returns (shas {rel: sha256}, failed {rel: reason}, skipped count).
-    failed is also written to <batch>/stage-failed.json (removed when nothing failed)."""
+    failed is also written to <batch>/stage-failed.json (removed when nothing failed). With skip_failed a file
+    that failed again, its source unchanged, goes to <batch>/stage-skipped.json (load_skipped) instead of failed."""
     s = Stager(raw, batch_dir)
     shas, failed, skipped = {}, {}, 0
     try:
@@ -180,16 +245,6 @@ def stage_files(files, raw, batch_dir, workers=1, tick=None):
                     tick()
     finally:
         s.close()
-    fp = os.path.join(batch_dir, FAILED)
-    if failed:
-        tmp = fp + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
-            json.dump(dict(sorted(failed.items())), f, indent=1, ensure_ascii=False)
-        os.replace(tmp, fp)
-    else:
-        try:
-            os.remove(fp)
-        except FileNotFoundError:
-            pass
+    _settle(files, shas, failed, batch_dir, skip_failed)
+    _save_json(os.path.join(batch_dir, FAILED), failed)
     return shas, failed, skipped
