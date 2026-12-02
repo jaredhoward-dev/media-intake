@@ -20,6 +20,9 @@
 # Folder names at a drive's mount root that mean "this is my backup drive, never a source".
 # A .media-intake-backup file at the root does the same; .media-intake-source-ok overrides both.
 # backup_markers = ["photos-backup"]
+# How many files `stage` copies at once from a drive or laptop folder (1 to 8; each copy is
+# checksum-verified). 1 suits a spinning drive.
+# copy_workers = 2
 
 [queue]
 # Command prefix for the queue's heavy steps (plan, scan, tag, index, vlm), e.g. a

@@ -125,6 +125,32 @@ except on an `--event` day: as with `plan --event`
 (a `PROJECT/` prefix, or a slug matching a project's `events` patterns) that
 day's photos and videos go to the project's folder.
 
+**Copies are checksum-verified and resumable** (`media_intake/stage_copy.py`,
+used by every `stage`, queued or not). Each file is read once from the source
+and hashed (sha256) as it is read, written under a temporary name in the
+batch's `stage-part/` folder (outside `raw/`, so nothing after stage ever sees
+a partial file), fsynced, dropped from the page cache, read back and hashed
+again. Only when both hashes and the sizes agree, and the source's size and
+modification time did not change meanwhile, is it renamed into `raw/` in one
+step. Otherwise the temporary copy (and any older copy at that place in
+`raw/`) is removed, the file is listed with a short reason in the batch's
+`stage-failed.json` and left out of the manifest, so it is never planned,
+filed or offloaded. Stage still copies the rest, then exits non-zero with the
+count (`3 files failed the checksum-verified copy and were not staged ...`),
+so the queue stops at stage; `run` again retries only those. The source is
+only ever read.
+
+Every verified copy adds a line to the batch's `stage-verified.jsonl` (the
+relative path, size, modification time and sha256, `0600`). On a rerun a file
+whose staged copy still has that size and sha256, while the source still has
+that size and time, is skipped without reading the drive again; a staged copy
+without a line (staged by an older version) is kept only if its size and
+sha256 equal the source's. Interrupted temporary copies in `stage-part/` are
+removed when stage starts. A drive or laptop folder is copied by a small
+thread pool, `[drive] copy_workers` (default 2, 1 to 8;
+[configuration.md](configuration.md)); use 1 for a slow spinning drive, where
+parallel reads seek. A phone or camera is copied one file at a time.
+
 **Wrapper.** plan, scan, tag, index and the VLM run behind the config's
 `[queue] wrapper`, a command prefix such as a memory-capping or locking
 wrapper (default none; `MEDIA_QUEUE_WRAPPER`, space-separated, overrides). If
