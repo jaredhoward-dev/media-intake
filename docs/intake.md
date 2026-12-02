@@ -795,6 +795,11 @@ under `quarantine/`: it leaves that file, its sidecar and `quarantine.json`
 untouched, reports "refused N quarantined" and exits 1 (other files named with
 it are trashed as usual).
 
+When `trash` takes an event's last file, that event's display name (the
+gallery's, in `event-names.json`) goes too, and the run ends with
+`event display names dropped: N`; a dry run drops nothing
+([gallery.md](gallery.md), Events).
+
 `forget FILE...` checks every file first: one missing (or a symlink, or not a
 regular file) refuses the whole command, and without `--yes` it asks (type
 ERASE) before anything moves. A refusal or a "no" leaves every file, sidecar
@@ -809,6 +814,13 @@ own path ([records.md](records.md)).
 
 ## Erasing, and what it can't reach
 
+- **Event display names.** When `erase`, `forget`, `to-records --finish` or
+  `sweep-erased` takes an event's last library file (a library copy, a swept
+  copy, or a near-duplicate moved to quarantine), the display name you typed
+  for that event is deleted from `event-names.json` once the run is done, even
+  when it ends with exit 1, and the run says `event display names dropped: N`.
+  A refused or unconfirmed run drops nothing; with a library folder missing or
+  unreadable every name is kept ([gallery.md](gallery.md), Events).
 - **The disk.** `erase` deletes and relies on TRIM plus full-disk encryption.
   `shred` does nothing useful on copy-on-write filesystems (btrfs) or SSDs. On
   a Fedora install with btrfs in LUKS, `discard=async`, discards passed
@@ -1106,6 +1118,11 @@ refuses `erase` too; `--keep-phone-thumbnails` skips them.
 `mark-used` and `find` use them without any app; digiKam or the
 [gallery](gallery.md) browses them. After `tag` writes the sidecars it calls
 any plugin's `after_tag` hook ([plugins.md](plugins.md)).
+
+Giving a file another event (`tag`, or `tag-files --event`) can leave its old
+event with no file: that event's display name is then dropped, and the run says
+`event display names dropped: N`. Tagging a file with the event it already
+has drops nothing ([gallery.md](gallery.md), Events).
 
 - **Originals are never modified.** Their sha256 drives dedupe, `erase` and
   `verify-gone`, so a tag written into a JPEG or MP4 would break all three.

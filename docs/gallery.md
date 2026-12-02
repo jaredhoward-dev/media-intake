@@ -319,7 +319,9 @@ page's own handlers and fails when the list leaves one out.
     default. Refused when it looks like another event's slug or display name
     (the same but for case, width, spacing, or a dash or underscore for a
     space). Stored in the state folder's `event-names.json`, never in a
-    sidecar ([configuration.md](configuration.md), `state`). The default is
+    sidecar ([configuration.md](configuration.md), `state`; the store is
+    `media_intake/event_names.py`, which the CLI shares without importing the
+    gallery). The default is
     the slug prettified (`some-trip-2024` shows as "Some trip 2024"), but
     only when nothing else looks like it: beside an event `A b` (another
     tool's `XMP-iptcExt:Event` text), `a-b` stays `a-b`. Every name is put
@@ -353,7 +355,20 @@ page's own handlers and fails when the list leaves one out.
   behind), so the event made again later by any path (`apply`, `tag-files`,
   Set event) shows its default name. Undo bringing an emptied event back
   (Undo of a Set event) brings it back with its default name: set it again.
-  An event emptied while no gallery ran (a CLI `erase` or `trash`) loses its
+  The CLI does the same at the source: `trash`, `erase` (its library copies,
+  its home sweep and the near-duplicates it moves to quarantine), `forget`,
+  `to-records --finish`, `sweep-erased`, and `tag` or `tag-files` giving a
+  file another event each note the events of the library files they delete,
+  move out or re-tag, and once the command has run (under the library lock)
+  drop the names of those no library file is in any more, saying how many
+  (`event display names dropped: N`). Only those events: a name is never
+  dropped for an event the command did not touch. A dry run deletes nothing
+  and drops nothing. When a library folder is not there (an unplugged
+  project drive) or a subfolder or link could not be walked, every name is
+  kept and the command says so. `refile` and `refile --undo` move each file
+  with its sidecar, so no event loses a file and no name changes; nothing
+  brings back a name once dropped. An event emptied some other way (a file
+  deleted by hand, or a CLI run that kept its names as above) loses its
   name when the gallery next starts, but only when every library folder is
   there, no file was left out as flagged (an unmounted drive's events
   aren't gone), and the scan saw every folder: a subfolder it could not
@@ -624,7 +639,12 @@ the gallery reads that store and never creates one. Words:
     the name (or that number)." says what it found; Esc empties it.
   - **Named**: grouped by name, alphabetically: one heading per name with its
     number of clusters, **Rename all…** (the name everywhere, as the name
-    menu's Rename…) and ⋯ (the name menu), then its clusters. A card's own
+    menu's Rename…) and ⋯ (the name menu), then its clusters. Spellings that
+    differ only in case, spacing or a dash (older stores can hold "Rex" and
+    "rex"; naming now keeps the existing spelling) are one heading, shown in
+    the spelling most of its clusters carry (on a tie, the capitalised one);
+    it says "also written rex" and offers **Merge rex into Rex…** (the name
+    menu's Merge into…, Rex picked), which makes them one name and one tag. A card's own
     Rename (**Rename this cluster** when the name spans several) renames that
     cluster only; Merge into…, Unname… (asks; the tags it wrote come off).
     **Not a person**: **Not ignored** puts a cluster back to name.
@@ -663,8 +683,9 @@ the gallery reads that store and never creates one. Words:
 - API: `GET /api/rec?kind=face|pet&show=todo|sugg|named|ignored&after=<cluster>`
   (`&single=1` when that cluster was seen once; each cluster says `single`,
   and `counts.single` how many of To name were seen once; Named is ordered by
-  name, `&aname=<name>` with the last card's name, and `spans` says how many
-  clusters each name has; `&q=` the search box, `found` how many matched);
+  name, `&aname=<name>` with the last card's name, each card's `head` is its
+  heading, `spans` says how many clusters each heading has and `alias` the
+  other spellings a heading holds; `&q=` the search box, `found` how many matched);
   `/api/facets`' `rec.kinds[]`: `names` as `[name, files tagged, clusters,
   suggestions waiting]`, `unnamed`, `suggestions` and `run`;
   `GET /api/rec/det/<detection id>` (the zoom: its item, file name, video
@@ -757,11 +778,23 @@ selecting it first.
 and search, and only the pages loaded so far (the grid loads 240 at a time as
 you scroll). A closed burst stack adds its cover only. The bar says what it
 took: "Selected 240 (all shown)", or, while more match than are loaded,
-"Selected 240 (all shown; 1,200 more match below: scroll to load them, then
-Select all again)"; with a closed stack, "closed stacks: cover only". It never
-reaches a file the page hasn't shown, so a Trash or Erase after it can't take
-more than you scrolled past, and they ask exactly as for any selection (the
-count and names, then Confirm, or ERASE typed). Ctrl+A in the search box or
+"Selected 240 (all shown; 1,200 more match below)"; with a closed stack,
+"closed stacks: cover only". On its own it never reaches a file the page
+hasn't shown.
+
+While more match than are loaded, the bar then offers **Select all N
+matching** (N: the true match count). It selects every item the view, filters
+and search match, also those not loaded yet: the page asks the server for
+their ids (`GET /api/matching`, the same listing and stacks as `/api/list`;
+a closed stack still gives its cover only), and the bar says "All 1,440
+matching selected". Every bar action then takes them all; Trash and Erase ask
+exactly as for any selection, with the true count, the names, and their
+warnings (used in a post, marked Keep, a favorite) counted over every item,
+then Confirm, or ERASE typed. One action takes at most 5,000 items
+(`MAX_TARGETS`): when more match, a message says so and nothing more is selected
+(narrow the filters or search). Tiles loaded later show as selected; a new
+view, filter or search starts a new selection, and Clear or Esc clears it.
+Ctrl+A in the search box or
 any other text field selects that field's text, as usual; Select all is not
 offered in Suggested junk (K / T and Apply there) or a plugin tab. Ticking
 or unticking a tile afterwards, opening or closing a stack, or a new page
@@ -1291,7 +1324,9 @@ under a filter, and none in Suggested junk.
 Ctrl+A and Cmd+A, a closed stack adding its cover only (and an open one every
 shot), an event filter respected, Ctrl+A in the search box left to the field,
 Esc clearing, Trash and Erase asking as before (the count, ERASE typed), and a
-grid with only its first 240 loaded saying how many more match.
+grid with only its first 240 loaded saying how many more match, then Select all
+N matching taking every match (Trash's confirmation with the true count),
+staying selected as more pages load, and Esc clearing it.
 `tests/browser/test_browser_gallery_drag_select.py`: drag to select (a closed
 stack's cover only, an open one's every shot, Shift and Ctrl adding, a plain
 drag replacing, Esc putting it back, a 3 px press still a click, the checkbox

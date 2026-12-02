@@ -79,8 +79,11 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
       sidecar renamed together, every path record rekeyed, undoable (`docs/dates.md`).
 - [x] Device era for more makers: Sony α7 III/IV/V and α7R V, Canon EOS R bodies, DJI Osmo
       Action 4 / 5 Pro and Pocket 3, Insta360 ONE X2 / X3 / X4 (docs/dates.md, "Device era").
-- [ ] HEVC 10-bit / HDR vs the model: read bit depth and colour transfer in `check-dates` first,
-      then a maker-sourced list of models that record them (docs/dates.md, "Video format").
+- [x] HEVC 10-bit / HDR vs the model: `check-dates` reads bit depth and colour transfer (ffprobe, only
+      for videos old enough to matter); HLG / PQ get a standard's floor, and `CAPS` moves a model's era
+      floor for a capability its firmware added later (docs/dates.md, "Video format").
+- [ ] More `CAPS` rows: a firmware that added 10-bit or HDR after a model's launch, each with the
+      maker's release notes (only the Osmo Action 4's launch-day row so far).
 - [x] Source kind `folder` for laptop folders (refuse HOME itself, hidden/config dirs, repos,
       the state dir, library roots, password-manager paths; offload refuses folder sources).
 
@@ -150,6 +153,8 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
 - [x] Bulk edits on a selection: add/remove tags, set event, rotate.
 - [x] Select all in the gallery (header button, Ctrl+A / Cmd+A): every tile shown, a closed
       stack's cover only, the pages loaded so far (docs/gallery.md, "Actions").
+- [x] Select all N matching: every match, pages not loaded too, by id from the server (up to
+      5,000, the most one action takes); Trash and Erase ask with the true count.
 - [x] Thumbnail cache keyed by content and rotation: rotating one copy no longer turns its
       byte-identical twin's thumbnail; copies turned alike share one; trash, forget, erase and
       verify-gone cover every variant (docs/gallery.md, "Thumbnails").
