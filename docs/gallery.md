@@ -476,6 +476,10 @@ and an album whose last item went is no longer listed.
 Add, Remove, Rename and Merge run under the library lock and offer **Undo**
 (only `Album|` tags are written back). `Album|` is a tool namespace: "+ tag"
 refuses it, and it is not listed under My tags.
+`tests/browser/test_browser_gallery_albums.py` drives these in Chromium: add
+(a look-alike name joining), the list and counts, the album view, Remove,
+Rename (a look-alike refused), Merge, Undo of an add, Share album, and an
+album leaving the list once its items are trashed.
 
 ## Burst stacks
 
