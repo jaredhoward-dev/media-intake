@@ -8,7 +8,8 @@ near-copy kept after apply set it aside, a Suggested junk photo, a kept one and 
 flagged file and its copy (never listed), a review folder and a gallery cache. The sidebar entry opens the page:
 every section shows its size, Largest videos, Exact copies and Near-copies each open the grid with a Free up space
 chip and their files in size order, clearing the chip goes back to the whole library, Suggested junk opens that
-view, review folders and the cache show their commands and no button. The page never sends a POST. Fails on an
+view, review folders and the cache show their commands and no button. A section's list is titled Free up
+space, and Library or Suggested junk in the sidebar leaves it (its filter doesn't come along). The page never sends a POST. Fails on an
 uncaught page error. Needs no exiftool.
 
 Hooks: body[data-ready], .nv[data-v=space|lib], #space section[data-sec], #chips .chip (.x), #note, #vtitle,
@@ -118,6 +119,20 @@ class GallerySpaceBrowserTest(B.BrowserCase):
         page.locator("#clear").click()
         B.expect(page.locator("#chips .chip")).to_have_count(0)
         B.expect(page.locator("#list [data-item]")).to_have_count(len(LIBRARY))
+
+    def test_a_section_list_is_a_view_and_leaving_it_clears_it(self):
+        page = self.page()
+        for leave, title, count in (("lib", "Library", len(LIBRARY)), ("sug", "Suggested junk", 1)):
+            with self.subTest(leave):
+                self.to_space(page)
+                self.sec(page, "videos").locator("button").click()
+                B.expect(page.locator("#list [data-item]")).to_have_count(2)
+                B.expect(page.locator("#vtitle")).to_have_text("Free up space")  # not "Library" with a filter on
+                B.expect(page.locator('.nv[data-v="space"]')).to_have_attribute("aria-current", "page")
+                page.locator(f'.nv[data-v="{leave}"]').click()
+                B.expect(page.locator("#vtitle")).to_have_text(title)
+                B.expect(page.locator("#chips .chip")).to_have_count(0)  # the space filter didn't come along
+                B.expect(page.locator("#list [data-item]")).to_have_count(count)
 
     def test_suggested_junk_link_opens_that_view(self):
         page = self.page()

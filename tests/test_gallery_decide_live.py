@@ -73,6 +73,27 @@ class DecideLiveTest(TL.LiveHome):
         self.assertEqual(r["result"], "Kept 1. Skipped 1: favorite/kept.")
 
 
+class RefusalWordsTest(TL.LiveHome):
+    """A refusal in the gallery means the other half is not in its library (a tile takes the half it knows), so the
+    words say so instead of "Select both halves", which can't be done there."""
+
+    def test_trash_and_erase_refusals_say_the_half_is_outside_the_library(self):
+        outside = os.path.join(self.tmp, "elsewhere", "IMG_1.MOV")
+        for name, confirm, verb in (("trash", True, "trashing"), ("erase", "ERASE", "erasing")):
+            with self.subTest(name):
+                a = self.app([self.heic, self.other])  # the gallery doesn't know the pair: no MOV in it
+                a.start_job = mock.Mock()
+                with mock.patch.object(gallery.intake.live_photos, "refusals", return_value=[(self.heic, outside)]):
+                    with self.assertRaises(ValueError) as cm:
+                        getattr(a, name)([0], confirm)
+                msg = str(cm.exception)
+                self.assertIn(f"not {verb} anything", msg)
+                self.assertIn(outside, msg)
+                self.assertIn("not in the gallery's library", msg)
+                self.assertNotIn("Select both halves", msg)
+                a.start_job.assert_not_called()
+
+
 class SpaceTextTest(TL.LiveHome):
     """Free up space with Text in photos on: the section's files whose photo text matches (text_hits), not the ones
     whose file name or tags do, as the chip "Text in photos: q" says."""

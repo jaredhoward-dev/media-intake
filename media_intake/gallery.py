@@ -3147,7 +3147,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
                 raise ValueError(f"{len(bad)} items are not library files")
             live = intake.live_photos.refusals(paths, STATE)  # never one half of a Live Photo alone
             if live:
-                raise ValueError(intake.live_photos.refusal_message(live, "trashing"))
+                raise ValueError(intake.live_photos.refusal_message(live, "trashing", whole=LIVE_WHOLE))
             return ids, paths
 
     def trash(self, ids, confirm):
@@ -3170,7 +3170,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
                 raise ValueError(f"{len(bad)} items are not library files")
             live = intake.live_photos.refusals(paths, STATE)
             if live:
-                raise ValueError(intake.live_photos.refusal_message(live, "erasing"))
+                raise ValueError(intake.live_photos.refusal_message(live, "erasing", whole=LIVE_WHOLE))
         args = ["forget", *paths, "--yes"] + (["--drive", self.drive] if self.drive else [])
         self.start_job("erase", [args], ids)
         return f"erasing {self.tiles(ids)} everywhere"
@@ -3330,6 +3330,13 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         self.refresh(self.with_live(ids))
         held = [i for i in ids if any(self.items[j]["fav"] or self.items[j]["kept"] for j in self.with_live([i]))]
         return [i for i in ids if i not in held], held
+
+
+# The gallery's Live Photo refusal: a tile takes the other half it knows (App.with_live), so a refusal means that half
+# is not in the gallery's library (moved out, or in a folder the gallery doesn't show) and can't be selected here.
+LIVE_WHOLE = ("The other half is not in the gallery's library, so it can't be selected here: put it back in the "
+              "library and reload, or delete both together in a terminal (media-intake trash, or forget to erase, "
+              "naming both files)")
 
 
 def view_list(views):
