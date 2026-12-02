@@ -1644,7 +1644,7 @@ class Rec:
         return changed
 
 
-class App(albums.AlbumsMixin):  # Albums (albums.py): album_add / album_remove / rename_album / merge_albums / share_album
+class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge, Share album
     def __init__(self, items, drive=None, views=(), share_out=None):
         self.items = items
         self.share_out = os.path.abspath(share_out or SHARE_OUT)
@@ -4914,7 +4914,7 @@ async function refused(what,e){let act=null;if(e.busy){try{const j=await api("/a
    exactly that back, under the library lock, and refuses (nothing written) when those items changed again since.
    Trash, Erase and Share never offer it. */
 async function doUndo(){const tok=undoTok;if(!tok)return;undoTok=null;const b=$("#tundo");if(b)b.remove();
- try{const j=await api("/api/undo",{undo:tok});toast(j.result);loadFacets();if((j.kind==="event"||j.kind==="date")&&vi<0){patchTiles(j.items);reset()}else if(j.kind==="rec"){patchTiles(j.items);if(j.who&&F.who===j.who.from)F.who=j.who.to;afterRec()}else refreshAfter(j.ids,j.thumbs,j.items)}
+ try{const j=await api("/api/undo",{undo:tok});toast(j.result);loadFacets();if((j.kind==="event"||j.kind==="date"||j.kind==="album")&&vi<0){patchTiles(j.items);reset()}else if(j.kind==="rec"){patchTiles(j.items);if(j.who&&F.who===j.who.from)F.who=j.who.to;afterRec()}else refreshAfter(j.ids,j.thumbs,j.items)}
  catch(e){refused("Undo",e)}}
 async function doKeep(ids){try{const j=await api("/api/keep",{ids});toast(j.result,j.undo);refreshAfter(ids,false,j.items);loadFacets();return true}catch(e){refused("Keep",e);return false}}
 // Keep on the selection (the bar or K): once it went well the selection is cleared, focus on the first kept tile
