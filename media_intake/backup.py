@@ -5,7 +5,8 @@
   <MOUNT>/media-intake-backup/videos/...           personal footage    (config `videos`)
   <MOUNT>/media-intake-backup/projects/<key>/...   each project folder (config `projects`)
   <MOUNT>/.media-intake-backup                     marker: stage --kind drive and queue add refuse this drive
-  <state>/backup/<drive id>.json                   what each run copied (size, mtime, sha256), laptop only
+  <state>/backup/<drive id>.json                   what each run copied (size, mtime, sha256), when it ran and
+                                                   the mount it was given; laptop only (backup_health.py reads it)
 
 What is copied: every media file (sources.MEDIA_EXT) under the library roots and its `<file>.<ext>.xmp`
 sidecar. Never: the state folder (quarantine, staging, review copies, index.json, jobs), the people and
@@ -31,7 +32,7 @@ Rules (docs/backup.md):
     manifest entries stay as they were.
   - Output is counts and paths only, never file contents.
 """
-import argparse, hashlib, os, shutil, stat, sys
+import argparse, datetime, hashlib, os, shutil, stat, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -173,10 +174,27 @@ def load_manifest(path, strict=False):
     return m["files"]
 
 
-def save_manifest(path, files):
+RUN_KEYS = ("ran", "mount")  # when the last backup run to this drive ended (UTC) and the mount it was given
+
+
+def save_manifest(path, files, run=None):
+    """Write the record. run ({"ran", "mount"}) is set by a backup run; without it (erase's prune) the
+    record keeps the run details it had, so pruning never changes when the drive was last backed up."""
+    if run is None:
+        try:
+            old = intake.load(path)
+        except (OSError, ValueError):
+            old = None
+        run = {k: old[k] for k in RUN_KEYS if k in old} if isinstance(old, dict) else {}
     intake.private_dir(os.path.dirname(path))
-    intake.save(path, dict(version=MANIFEST_VERSION, files=files))
+    intake.save(path, dict(version=MANIFEST_VERSION, **{k: run[k] for k in RUN_KEYS if k in run}, files=files))
     os.chmod(path, 0o600)
+
+
+def run_details(mount):
+    """What a backup run records about itself (backup_health.py reads it for the gallery)."""
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    return dict(ran=now.isoformat().replace("+00:00", "Z"), mount=os.path.abspath(mount))
 
 
 def _stat(p):
@@ -343,7 +361,8 @@ def backup(mount, verify=False, dry_run=False, out=print, skip=()):
         live = {rel for _, rel in files}
         # bookkeeping only (the drive keeps them); a skipped root's entries stay for its next run
         manifest = {rel: e for rel, e in manifest.items() if rel in live or _skipped(rel, skip)}
-        save_manifest(mpath, manifest)
+        run = run_details(mount)
+        save_manifest(mpath, manifest, run)
         out(f"backup: {copied:,} copied, {updated:,} replaced (changed in the library)")
     if vanished:
         out(f"backup: {vanished} gone from the library since it was listed, skipped")
@@ -363,7 +382,7 @@ def backup(mount, verify=False, dry_run=False, out=print, skip=()):
     if verify:
         ok &= _verify(dest, files, manifest, dry_run, out)
         if not dry_run:
-            save_manifest(mpath, manifest)
+            save_manifest(mpath, manifest, run)
     return 0 if ok and not changed else 1
 
 

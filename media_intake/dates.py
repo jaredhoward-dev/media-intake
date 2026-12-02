@@ -57,6 +57,11 @@ A camera's own burst id rides along (`burst_id`, for bursts.py): Apple's MakerNo
 (exiftool `BurstUUID`: "unique ID for all images in a burst") or Google Camera's XMP
 `XMP-GCamera:BurstID`. Only exiftool reads them; the Pillow fallback leaves it None, and so
 does every other camera (no documented equivalent), whose bursts bursts.py finds by name and clock.
+
+An iPhone Live Photo's still and MOV share Apple's ContentIdentifier (`content_id`, for live_photos.py):
+exiftool `ContentIdentifier` (the still's MakerNotes tag, the MOV's QuickTime Keys tag) or `MediaGroupUUID`
+(the same id as a macOS XAttr); ffprobe reads the MOV's com.apple.quicktime.content.identifier. Pillow reads
+none: a still without exiftool pairs by name and clock only.
 """
 import dataclasses, datetime, json, os, re, shutil, statistics, subprocess
 from dataclasses import dataclass
@@ -82,8 +87,11 @@ UTC = datetime.timezone.utc
 # A camera's burst id, first found wins: Apple MakerNotes BurstUUID, Google Camera XMP-GCamera:BurstID.
 BURST_TAGS = ("BurstUUID", "BurstID")
 BURST_ID_RX = re.compile(r"[A-Za-z0-9._:{}-]{1,128}")
+# Apple's Live Photo pairing id, first found wins (same plain-token rule as a burst id).
+CONTENT_TAGS = ("ContentIdentifier", "MediaGroupUUID")
 TAGS = ("DateTimeOriginal", "CreateDate", "ModifyDate", "OffsetTimeOriginal", "OffsetTime",
-        "GPSDateTime", "GPSDateStamp", "CreationDate", "Make", "Model", *BURST_TAGS, *devices.SERIAL_TAGS)
+        "GPSDateTime", "GPSDateStamp", "CreationDate", "Make", "Model", *BURST_TAGS, *CONTENT_TAGS,
+        *devices.SERIAL_TAGS)
 DT_RX = re.compile(r"(\d{4})[:-](\d\d)[:-](\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.\d+)?\s*(Z|[+-]\d\d:?\d\d)?$")
 DAY_RX = re.compile(r"(\d{4})[:-](\d\d)[:-](\d\d)$")
 FOLDER_RX = re.compile(r"(?:^|/)DCIM/(\d{4})(\d\d)__/")
@@ -109,6 +117,7 @@ class Dated:
     model: str = None          # devices.Device.model, for the Source|<model> tag
     chapter_of: str = None     # a later GoPro chapter: the first chapter's file name, whose date it took
     burst_id: str = None       # the camera's own burst id (burst_id() below), for bursts.py
+    content_id: str = None     # Apple's Live Photo ContentIdentifier (content_id() below), for live_photos.py
 
     def aware(self):
         return aware(self.dt, self.tz)
@@ -215,16 +224,21 @@ def offset_for(meta, offsets):
     return (hits[0], offsets[hits[0]]) if hits else (None, None)
 
 
-def burst_id(meta):
+def burst_id(meta, tags=BURST_TAGS):
     """The camera's burst id from a read_meta() row (BURST_TAGS, first found), else None. Only a plain
     token (letters, digits and ._:{}-, at most 128) counts, so a garbled value never joins two bursts."""
-    for t in BURST_TAGS:
+    for t in tags:
         v = meta.get(t)
         if isinstance(v, int) and not isinstance(v, bool):
             v = str(v)  # exiftool -j prints an all-digit value as a JSON number
         if isinstance(v, str) and BURST_ID_RX.fullmatch(v.strip()):
             return v.strip()
     return None
+
+
+def content_id(meta):
+    """Apple's Live Photo ContentIdentifier from a read_meta() row (CONTENT_TAGS, first found), else None."""
+    return burst_id(meta, CONTENT_TAGS)
 
 
 # ---------------------------------------------------------------- reading metadata
@@ -272,7 +286,8 @@ def _ffprobe(path):
         return {}
     m = {"CreateDate": t.get("creation_time"), "CreationDate": t.get("com.apple.quicktime.creationdate"),
          "Make": t.get("com.apple.quicktime.make") or t.get("make"),
-         "Model": t.get("com.apple.quicktime.model") or t.get("model")}
+         "Model": t.get("com.apple.quicktime.model") or t.get("model"),
+         "ContentIdentifier": t.get("com.apple.quicktime.content.identifier")}
     return {k: v for k, v in m.items() if v}
 
 
@@ -461,7 +476,8 @@ def resolve(path, meta, offsets=None, now=None, local_tz=None):
     def done(c, note=None, suspect=False):
         shifted = bool(shift) and c.src not in ("gps", "export")
         return Dated(c.local, "offset" if shifted else c.src, tz_str(c.tz), c.src if shifted else None,
-                     key, note, suspect, meta.get("Device"), meta.get("DeviceModel"), burst_id=burst_id(meta))
+                     key, note, suspect, meta.get("Device"), meta.get("DeviceModel"), burst_id=burst_id(meta),
+                     content_id=content_id(meta))
 
     def why(c):
         if impossible(c.local, now):

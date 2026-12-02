@@ -46,7 +46,8 @@ media-intake backup /run/media/$USER/<label> --skip videos   # leave one root ou
   destination is not copied again. Each run records, per file, the sha256
   and both sides' size and modification time in
   `<state>/backup/<drive id>.json` (on the laptop, 0600; the id is a hash of
-  the drive's filesystem UUID). While both sides still look as recorded the
+  the drive's filesystem UUID), with when the run ended and the mount path
+  it was given (Backup health, below). While both sides still look as recorded the
   recorded sha256 is trusted; otherwise both are hashed again. A plain run
   therefore does not notice bit rot that leaves size and time alone:
   `--verify` does. Like `index.json`, that record names library files; each
@@ -105,6 +106,32 @@ Instead each file is checked before and after its copy: one that changed or
 vanished meanwhile is skipped and counted, and the next run copies it. Run
 `backup` after an intake has finished for a backup that matches the library
 at one point in time.
+
+## Backup health
+
+The gallery's **Backup** panel ([gallery.md](gallery.md), "Backup";
+`media_intake/backup_health.py`, which also prints it as JSON when run as a
+script) answers "when did I last back up, to which drive, and what is not on
+it yet". It reads `<state>/backup/*.json` and lists the library as `backup`
+does, and nothing else: it never writes, never mounts, and never asks
+`findmnt` or the drive anything. Per drive record:
+
+- **when:** each run records when it ended (`ran`, UTC) and the mount path it
+  was given (`mount`). A record from before those were kept shows the record
+  file's time instead, and the command with a placeholder mount. `erase`'s
+  prune of a record keeps both.
+- **not on it yet:** library files the record does not list (new since,
+  left out with `--skip`, failed, or dropped by `--verify`), plus those it
+  lists whose size or modification time has changed since. That is what the
+  next `backup` run to that drive copies at most. A file on the drive that
+  went bad is not seen here: `--verify` reads the drive.
+- **the command:** `media-intake backup <mount>` with the recorded mount,
+  quoted for the shell.
+- **unreadable records** (not JSON, another version) are listed by name with
+  why; the next run to that drive starts its record afresh.
+
+Tests: `python3 -I -m unittest discover -s tests -p test_backup_health.py`; the gallery's panel in Chromium:
+`tests/browser/test_browser_gallery_backup.py` (no record, one record, Copy, an unreadable record).
 
 ## Use an encrypted drive
 

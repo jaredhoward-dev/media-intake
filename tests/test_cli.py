@@ -635,6 +635,13 @@ class VenvCommands(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("--unused-since Nd", out)
 
+    def test_help_marks_every_venv_command(self):
+        """`media-intake --help` says commands marked (venv) run in the venv: each VENV_SCRIPTS line is marked."""
+        lines = {ln.split()[0]: ln for ln in cli.__doc__.splitlines() if ln.startswith("  ") and ln.split()}
+        for cmd in cli.VENV_SCRIPTS:
+            with self.subTest(cmd=cmd):
+                self.assertIn("(venv", lines[cmd])
+
     def test_running_without_the_venv_says_run_setup(self):
         for argv in (["index"], ["search", "dog"], ["similar", "x.jpg", "-n", "3"]):
             with self.subTest(argv=argv):

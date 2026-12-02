@@ -128,14 +128,83 @@ A video can't be older than its format: QuickTime `CompressorID` `hvc1` /
 `hev1` (HEVC, first approved 2013-04, [ITU-T H.265](https://www.itu.int/rec/T-REC-H.265)),
 `vp09` (VP9, bitstream frozen 2013-06) and `av01` (AV1, first released
 2018-03, [AOMedia](https://aomedia.org/press%20releases/the-alliance-for-open-media-kickstarts-video-innovation-era-with-av1-release/)).
-A HEIC / HEIF photo is an HEVC still, so it gets the HEVC floor. Confidence:
-high. It rarely fires (a 2016 reset date is newer than all three); later
-idea, not done because it isn't reliable from metadata alone: 10-bit HEVC or
-HDR (HLG, Dolby Vision) newer than a phone model that could shoot it, and an
-encoder or firmware string newer than the date. `check-dates` reads only
-`CompressorID` today, not bit depth or the colour transfer, so that check
-needs those fields read first and a maker source for which models record
-10-bit or HDR.
+A HEIC / HEIF photo is an HEVC still, so it gets the HEVC floor.
+
+An HDR video can't be older than its transfer standard either: ffprobe's
+`color_transfer` `smpte2084` (PQ, SMPTE ST 2084, published 2014-08:
+[SMPTE's own record](https://pub.smpte.org/doc/st2084/20140816-pub/), dated
+2014-08-16) and `arib-std-b67` (HLG, ARIB STD-B67 version 1.0, established
+2015-07-03 per its cover page:
+[ARIB STD-B67](https://www.arib.or.jp/english/html/overview/doc/2-STD-B67v1_0.pdf)).
+A file with both an HEVC codec and an HDR transfer gets the later floor, and
+the reason names it. Bit depth alone sets no floor: 10-bit H.264 (High 10)
+dates from 2005, older than any date this check could catch. Confidence:
+high. It rarely fires (a 2016 reset date is newer than all of them).
+
+**How the bit depth and transfer are read**: one `ffprobe` per video
+(`pix_fmt`, `bits_per_raw_sample`, `color_transfer` of the first video
+stream; `yuv420p10le` is 10-bit), and only for a video whose date in use is
+before the newest floor they could set (`datecheck.format_horizon`: 2015-07,
+or a later capability month of its model, below). ffprobe reports both the
+same way for every codec and container (exiftool's tags for them differ by
+container, and a 10-bit test clip is made with ffmpeg anyway), and a library
+whose videos are all dated after 2015 costs no extra call. A file ffprobe can't
+read has no depth or transfer and is judged without them. The depth and transfer
+are not stored in `datecheck.json`; a finding they decide names them in its reason.
+
+**Capabilities a model gained later** (`datecheck.CAPS`, used by the
+`era` check): a model whose firmware added 10-bit or HDR (HLG, PQ) after it
+went on sale can't have recorded a file in that format before the firmware.
+When a file shows such a feature, the era check uses the later month (with
+the same three months of slack) and its reason says why ("recorded in …,
+which the … only had from …"). A model or feature with no row is judged by
+its first sale only, so a 10-bit or HDR file never raises a flag on its own:
+a phone that records HDR from launch is checked against its launch month,
+as any of its files is. Rows need a maker source, like the
+era table:
+
+| Model | Feature | From | Source |
+|---|---|---|---|
+| DJI Osmo Action 4 | 10-bit HEVC | 2023-08 (firmware v01.01.06.10, 2023-08-02: the launch day, so it moves nothing) | [DJI Osmo Action 4 release notes](https://www.dji.com/osmo-action-4/downloads) ("Added shooting 10bit video in Efficiency mode (HEVC)") |
+
+Checked 2026-11-21. No other model in the era table has a sourced
+capability that arrived after its launch: the release notes and launch pages
+checked show 10-bit and HDR from launch (the DJI Osmo Action 4 above;
+[Google's Pixel 7 launch post](https://blog.google/products/pixel/pixel-7-pixel-7-pro/)
+lists 10-bit HDR video), and a maker's firmware date that isn't on its own page is
+not added. An encoder or firmware string newer than the date is still not
+checked (not reliable from metadata alone).
+
+Checked again 2026-12-02, model by model, and still no row that would move
+a floor:
+
+- DJI Osmo Pocket 3: 10-bit D-Log M and 10-bit HLG from launch
+  ([DJI announcement](https://www.dji.com/media-center/announcements/dji-releases-the-osmo-pocket-3-for-moving-moments-with-unparalleled-precision-en),
+  2023-10-25). Firmware v01.02.06.04 (2023-11-29) only extended them to
+  slow motion, and v01.06.08.04 (2025-02-18) to webcam mode
+  ([release notes](https://dl.djicdn.com/downloads/DJI_Osmo_Pocket_3/RN/20250826/DJI_Osmo_Pocket_3_Release_Notes_en.pdf)).
+  A row for these would need the frame rate or mode as well, and any HLG
+  file still can't predate the launch.
+- DJI Osmo Action 5 Pro: the launch firmware 01.00.07.30 (2024-09-19)
+  already has D-Log M 10-bit, and no later entry adds 10-bit or HLG
+  ([release notes](https://dl.djicdn.com/downloads/DJI_Osmo_Action_5_Pro/RN/20260210/DJI_Osmo_Action_5_Pro_Release_Notes_en.pdf),
+  through 01.06.01.04, 2026-02-09).
+- DJI Osmo Action 4: no entry after v01.01.06.10 adds HLG or HDR
+  ([release notes](https://terra-1-g.djicdn.com/6189933d30024fc1b331bffe4fe41837/osmo-action-4/RN/20260722/DJI_Osmo_Action_4_Release_Notes_en.pdf),
+  through 2026-07-21).
+- Google Pixel: 10-bit HDR video is listed for the Pixel 7, 7 Pro, 8, 8 Pro,
+  9 and later and Fold ([Pixel Camera Help](https://support.google.com/pixelcamera/answer/7064897)),
+  all from launch; the Pixel 6, 7a and 8a are not listed, so nothing came by update.
+- GoPro HERO13 Black: HLG HDR and 10-bit are launch features on GoPro's
+  product page. No GoPro firmware note was found that adds 10-bit or HLG to
+  an earlier HERO, so the HERO10 to HERO12 stay without a row.
+- iPhone 12: HDR (Dolby Vision, HLG) recording from launch; no row.
+
+Not checked in a maker's own notes (so no row either way): Canon EOS R and
+Sony α firmware histories, Samsung Galaxy S updates, Insta360. A launch-day
+row (like the Osmo Action 4's) moves nothing, so only a later firmware date
+is worth adding. `tests/test_datecheck_caps.py` checks every row names a family
+the era table gives and is not before its first sale.
 
 ### Sequence (`sequence`)
 
@@ -292,7 +361,9 @@ media-intake refile --undo --yes    # put the last refile back (or --undo ID)
   thumbnails, proxies, `trashed.json` and the text index by sha256. GNOME's
   own thumbnail cache and recent files (by URI) are not touched.
 - **Recorded**: `<state>/refiles.json` (0600) keeps each run's moves (an id,
-  the time, each old and new path). erase, forget, trash and sweep-erased
+  the time, each old and new path), and `promote`'s, marked `kind: "promote"`
+  ([intake.md](intake.md#promoting-files-into-a-project-folder)): each
+  command's `--undo` takes back only its own runs. erase, forget, trash and sweep-erased
   drop a file's moves from it, its whole history (each earlier refile of the
   same file too), and any history whose every path is gone; `verify-gone`
   counts what is left (`REFILE AND RESUME RECORDS: N`, never a name).
@@ -318,8 +389,12 @@ media-intake refile --undo --yes    # put the last refile back (or --undo ID)
 - **A file with no sidecar date** shows in the gallery by its folder or file
   time (gallery.md, "What it shows"), while check-dates and fix-dates use its
   own EXIF / QuickTime date; the Fix date dialog shows check-dates' date.
-- **The model table is small** (four families) and grows by hand, with a
-  source per row; unknown models are skipped, never guessed.
+- **The model table is small** and grows by hand, with a source per row;
+  unknown models are skipped, never guessed. So does the capability table
+  (`CAPS`): one row today, and it moves no floor.
+- **A re-encoded video** keeps its old date but may carry a newer format (an
+  edit exported as HEVC or HDR): the `codec` check then flags it, rightly
+  for the file but not for when it was taken. Fix the date or ignore it.
 - **Sequence** needs a device id, and phone counters wrap at 9999: a group
   that wrapped is skipped rather than compared across cycles.
 - **Place** compares coordinates, not place names (no geocoding here).

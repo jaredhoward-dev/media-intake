@@ -208,7 +208,7 @@ class Run(unittest.TestCase):
         self.assertEqual((code, c["refused"], c["todo"]), (0, 1, 1))
         self.assertEqual(Stub.requests, [])
 
-    def test_dry_run_counts_photos_only_and_skips_captioned(self):
+    def test_dry_run_counts_photos_and_videos_and_skips_captioned(self):
         import vlm_trash
         a = img(os.path.join(self.lib, "2026", "a.jpg"))
         b = img(os.path.join(self.lib, "2026", "b.jpg"), color=(9, 9, 9))
@@ -219,11 +219,11 @@ class Run(unittest.TestCase):
         with open(os.path.join(self.state, "captions-progress.json"), "w") as f:
             json.dump({a: {"digest": vlm_trash.DIGEST, "stamp": vlm_trash.stamp(a)}}, f)
         code, c, err = self.run_c("--all", "--dry-run")
-        self.assertEqual((code, c["todo"], c["already"]), (0, 1, 1))
-        self.assertIn("would caption 1", err)
+        self.assertEqual((code, c["todo"], c["already"]), (0, 2, 1))  # b and the clip (test_captions_video.py)
+        self.assertIn("would caption 2", err)
         self.assertNotIn(b, err)  # counts only, never a path
         code, c, _ = self.run_c("--all", "--dry-run", "--redo")
-        self.assertEqual(c["todo"], 2)
+        self.assertEqual(c["todo"], 3)
         self.assertEqual(Stub.requests, [])
 
     def test_search_text_finds_captions_never_flagged(self):

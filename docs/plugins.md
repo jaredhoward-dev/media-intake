@@ -28,6 +28,61 @@ sensitive scan flagged, quarantined or erased:
 `date` may be `None`. Use it to write your own registry rows for a project's
 clips, for example.
 
+## `after_erase(shas, paths)` and `after_trash(shas, paths)`
+
+Called after files are deleted, so a plugin can drop its own records of them
+(the registry rows `after_tag` wrote, for example):
+
+| Hook | Called by |
+| --- | --- |
+| `after_erase` | `erase BATCH`, `forget FILE...`, `to-records --finish` (each erases through the same path), and `sweep-erased --yes` when it deleted something |
+| `after_trash` | `trash ... --yes` (also `--from-digikam`) when it deleted something |
+
+The gallery's Trash, Erase and Suggested junk Apply, and the review page's
+trash and erase decisions, all run these commands, so they call the hooks too.
+
+- `shas`: a sorted list of the sha256 checksums of the content deleted. For
+  `erase`, content you released from the quarantine is not in it (only its
+  quarantined copy went).
+- `paths`: a sorted list of the absolute paths the command deleted or
+  forgot: library files and their quarantine copies, copies the home and
+  drive sweeps found, and phone originals. Match on the ones you know and
+  ignore the rest.
+
+Each hook is called **once per command**, after every delete has happened,
+never before and never on a dry run (`trash` and `sweep-erased` without
+`--yes`). A plugin that raises (or calls `sys.exit`), or that fails to
+load (no longer importable, a syntax error, an error raised at import), never
+stops or undoes the delete: the command prints one line naming
+the plugin and the error's type (never its message, which may name a file),
+writes the traceback to `plugin-errors.log` (0600) in the state folder, and
+goes on. `erase` and `forget` count it in the coverage report's "left" as
+"plugins that failed after_erase"; `sweep-erased` prints the count. The exit
+code is not changed. A command stopped partway (a crash, Ctrl-C) never gets
+to its hook, so a plugin that also drops rows for files no longer on disk
+catches up on its own.
+
+## `promote_target(path, project)` and `after_promote(moves)`
+
+`media-intake promote FILE... --to PROJECT` moves library files into a
+project folder ([intake.md](intake.md#promoting-files-into-a-project-folder)).
+
+- `promote_target(path, project)` is asked for each file when no `--into` is
+  given, on the dry run too: return the subfolder of the project folder the
+  file goes to (relative, e.g. `"2026-05-01-race/phone"`), or `None` to let
+  the next plugin answer. `path` is the file's absolute path, `project` the
+  project's key in the config. With no answer the file goes in the project
+  folder itself. An answer outside the project folder (absolute, `..`), or a
+  plugin that raises, refuses that file (the traceback goes to
+  `plugin-errors.log`); the other files still move.
+- `after_promote(moves)` is called once per `promote --yes` and
+  `promote --undo --yes` that moved something, after the moves, never on a dry
+  run. `moves` is a sorted list of `(old, new)` absolute paths of the files
+  moved (each `.xmp` sidecar moved with its file; it is not listed). Use it to
+  move your own records of the files. Failures are handled as for
+  `after_erase`: one line, the traceback in `plugin-errors.log`, the moves
+  stay done, and the exit code is not changed.
+
 ## `gallery_views()`
 
 Returns a list of extra gallery tabs, shown in the sidebar's views after Trash

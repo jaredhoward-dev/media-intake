@@ -63,6 +63,17 @@ photos of documents handed to the records inbox, never content) and
 writes (`0600` copies, checked in a `0700` staging folder beside it, then
 renamed in whole, never over a file) and no sweep ever enters, nor any
 `records.protect` folder (docs/records.md);
+`plugin-errors.log` (`0600`: each failed plugin hook's traceback, which may
+name files; nothing clears it, docs/plugins.md); each batch's
+`stage-verified.jsonl`, `stage-failed.json`, `stage-attempts.json` and
+`stage-skipped.json` and the queue's `queue/<label>/skipped.json` (`0600`,
+under the `0700` state folder: relative paths on the source, and for skipped
+files the full source path, size and modification time; they name source
+files, not library files, so erase and forget leave them; docs/queue.md);
+the gallery's Map view, which fetches nothing (no map tiles, no tile server:
+dots on a plain SVG, and the page gets screen positions, never an item's
+coordinates; docs/gallery.md); albums, which are `Album|<name>` tags in the
+sidecars only (no album file; originals never written);
 and file names from devices reaching an external tool's command line or a
 GStreamer pipeline description (video frames and HEVC proxies are read through
 a link in a private work folder, never by name).
