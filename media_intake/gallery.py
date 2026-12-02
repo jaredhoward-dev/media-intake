@@ -3750,10 +3750,11 @@ output{font-variant-numeric:tabular-nums;color:var(--fg);font-weight:600}
 #hgone:hover{background:var(--hover);color:var(--fg)}
 #note{margin:10px 0 0}
 main{padding:4px 24px 48px;flex:1 0 auto}
+/* a tile is its own stacking context (isolation), so its checkbox, star and labels never paint over the sticky month heading */
 h2.month{position:sticky;top:var(--hh);z-index:2;margin:0;padding:16px 0 8px;font-size:14px;font-weight:650;background:var(--bg)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--tile),1fr));gap:6px}
 [data-view=sug] .grid{grid-template-columns:repeat(auto-fill,minmax(max(var(--tile),220px),1fr));gap:10px}
-.tile{position:relative;aspect-ratio:1;background:var(--card);border-radius:8px;overflow:hidden;cursor:pointer;outline:3px solid transparent;outline-offset:-3px;transition:outline-color .1s}
+.tile{position:relative;isolation:isolate;aspect-ratio:1;background:var(--card);border-radius:8px;overflow:hidden;cursor:pointer;outline:3px solid transparent;outline-offset:-3px;transition:outline-color .1s}
 .tile img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s}
 .tile:hover img{transform:scale(1.03)}
 .tile:focus-visible{outline:3px solid var(--acc);outline-offset:-3px;border-radius:8px}
@@ -4001,7 +4002,9 @@ dl.dt dd{margin:0;word-break:break-word}
  #ball{padding:0 9px}
  #chips,#evbar,#whobar,#junkbar{padding:10px 12px 0}#note,#helpb{padding:0 12px}
  main{padding:4px 12px 40px}
- .grid{gap:4px}
+ /* a tile at least 96 px wide: its corner taps (44 px each) leave the centre clear, so a tap there opens it */
+ .grid{gap:4px;grid-template-columns:repeat(auto-fill,minmax(max(var(--tile),96px),1fr))}
+ [data-view=sug] .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}  /* Suggested junk: two columns */
  #actionbar{margin:0 4px;bottom:8px;padding:8px 4px;gap:6px}
  #actionbar .btn{padding:0 9px}
  #actionbar kbd,#actionbar .sep{display:none}
@@ -4701,7 +4704,11 @@ function toggleStack(n){const it=items[n];if(!it||it.b==null)return;const b=it.b
  const ct=c>=0?$("#t"+items[c].id):null;if(ct){ct.classList.toggle("stack",!openB[b]);const x=ct.querySelector(".x");if(x)x.textContent=stackLabel(items[c]);const bx=ct.querySelector(".bx");if(bx)paintBx(bx,items[c]);ct.focus({preventScroll:false})}
  if(dropped)toast(`Stack closed: ${dropped} hidden shot${dropped>1?"s":""} unselected (actions act on the cover only).`);paintSel()}
 function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.dataset.n=n;t.dataset.item=it.n;t.tabIndex=0;t.title=it.n+(it.dr?"\n"+it.dr:"");
- const im=el("img");im.loading="lazy";im.decoding="async";im.alt=it.n;im.src="/t/"+it.id;im.onerror=()=>{im.replaceWith(el("div","ph",(it.m==="video"?"video: ":"")+it.n))};t.append(im);
+ /* the photo (or its placeholder) is a tap target of its own, so a tap at the tile's centre opens it on a phone: a
+    browser moves a finger's tap that lands on no target of its own onto the nearest one (touch adjustment), which on
+    a small tile was the checkbox in the corner. The click still bubbles to the tile, which opens the large view. */
+ const tapOwn=()=>{},im=el("img");im.loading="lazy";im.decoding="async";im.alt=it.n;im.src="/t/"+it.id;im.addEventListener("click",tapOwn);
+ im.onerror=()=>{const ph=el("div","ph",(it.m==="video"?"video: ":"")+it.n);ph.addEventListener("click",tapOwn);im.replaceWith(ph)};t.append(im);
  // the checkbox in a larger hit area (a tap beside the 22 px box still ticks it); none in Suggested junk, whose Keep / Trash marks are the only choice there
  if(!sug){const w=el("span","ckw"),cb=el("input","ck");cb.type="checkbox";cb.tabIndex=-1;cb.setAttribute("aria-label","select "+it.n);
   cb.onclick=ev=>{ev.stopPropagation();pick(n,ev.shiftKey)};w.onclick=ev=>{ev.stopPropagation();if(ev.target===w)pick(n,ev.shiftKey)};w.append(cb);t.append(w)}
