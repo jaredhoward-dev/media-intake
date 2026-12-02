@@ -76,6 +76,26 @@ class RecFacetTest(unittest.TestCase):
         self.assertEqual((names, alias), ([["Ann", 0, 1, 0]], {}))
 
 
+class WhoCountTest(unittest.TestCase):
+    """App.facets counts a file once per name_key: one tagged Pets|Rex and Pets|rex is one file for Rex. Built from
+    in-memory items (gallery.facts fills the rest), so it needs neither numpy nor exiftool."""
+
+    @staticmethod
+    def item(name, tags):
+        it = dict(path=f"/lib/2026/2026-11/{name}", root="/lib", tags=list(tags), pick="", rating="", gone=False,
+                  media="photo", date="2026-11-01 10:00", size=1, burst=None, burst_pos=None)
+        gallery.facts(it)
+        return it
+
+    def test_both_spellings_on_one_file_count_once(self):
+        app = gallery.App([self.item("a.jpg", ["Pets|Rex", "Pets|rex"]), self.item("b.jpg", ["Pets|rex"]),
+                           self.item("c.jpg", ["People|Rex"]), self.item("d.jpg", ["Pets|Rex"])])
+        app.items[3]["gone"] = True  # an erased file counts nowhere
+        with mock.patch.object(app.rec, "facet", lambda who: dict(who)):  # the tagged counts Rec.facet is given
+            who = app.facets()["rec"]
+        self.assertEqual(who, {gallery.who_key("Pets|Rex"): 2, gallery.who_key("People|Rex"): 1})
+
+
 try:
     import test_gallery as G  # noqa: E402
     import test_gallery_people as GP  # noqa: E402

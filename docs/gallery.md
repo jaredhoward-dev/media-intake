@@ -416,7 +416,9 @@ page's own handlers and fails when the list leaves one out.
 - **On this day**: the photos and videos taken on today's date in past
   years, under a heading per year, newest first (`day=today` on
   `/api/list`, or `day=YYYY-MM-DD` to stand on another date; the sidebar
-  count is today's). It filters through the same `App.matches` as every
+  count is today's, and follows the date when the page stays open past
+  midnight: the page re-reads the counts within a minute of the local date
+  changing). It filters through the same `App.matches` as every
   other view, so flagged, quarantined, erased, trashed and gone items are
   hidden the same way, and it combines with the filters and search. The date
   is the one the gallery shows for each item (below): a sidecar date, as
@@ -1256,7 +1258,9 @@ each with its exact `media-intake backup <mount>` command and a Copy button.
 With no backup yet it says so and gives the command with a
 `/run/media/$USER/<label>` placeholder. A record it can't read is named with
 why, and the rest still shows. The count beside **Backup** is the last
-drive's "not on it yet". It is read-only: it reads the records on the laptop
+drive's "not on it yet", shown once the panel has been opened: that number
+needs the library listed as `backup` lists it (new files are the ones the
+record doesn't name), so the page doesn't pay for it at load. It is read-only: it reads the records on the laptop
 and lists the library, never writes, mounts or probes a drive, so it can't see
 a copy that went bad on the drive (`backup --verify` does). Details:
 [backup.md](backup.md), "Backup health".

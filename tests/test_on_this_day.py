@@ -8,7 +8,7 @@ the local date. Then App.matches with the day= filter (no server), and a real ga
 library: /api/list?day=YYYY-MM-DD lists the matching items newest year first, a sidecar's date wins over the
 file name's, an erased file stays hidden, and /api/facets counts today's items. Needs Pillow, no exiftool.
 """
-import datetime, hashlib, os, shutil, sys, tempfile, unittest, unittest.mock as mock
+import datetime, hashlib, os, re, shutil, sys, tempfile, unittest, unittest.mock as mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import support  # noqa: E402  (hermetic config)
@@ -72,6 +72,17 @@ class MatchesFilterTest(unittest.TestCase):
         self.assertFalse(app.matches(dict(it, gone=True), {"day": "2027-02-28"}))
         self.assertFalse(app.matches(it, {"day": "2027-02-28", "kind": "video"}))  # with the other filters
         self.assertTrue(app.matches(it, {}))
+
+
+class PastMidnightTest(unittest.TestCase):
+    def test_the_page_rereads_the_counts_when_the_local_date_changes(self):
+        """The sidebar count follows the date on a page left open past midnight: a timer compares the local date
+        and re-reads /api/facets (loadFacets) when it changes."""
+        import gallery
+        m = re.search(r"let dayNow=new Date\(\)\.toDateString\(\);setInterval\(\(\)=>\{(.*?)\},(\d+)\);", gallery.PAGE)
+        self.assertIsNotNone(m, "the date watch is on the page")
+        self.assertIn("if(d!==dayNow){dayNow=d;loadFacets()", m.group(1))
+        self.assertLessEqual(int(m.group(2)), 60000, "within a minute")
 
 
 def sidecar_date(p, when):

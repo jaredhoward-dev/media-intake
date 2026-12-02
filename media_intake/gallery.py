@@ -4183,6 +4183,7 @@ dl.dt dd{margin:0;word-break:break-word}
  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></symbol>
  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 12v7.5h14V12"/></symbol>
+ <symbol id="i-drive" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="2"/><path d="M7 12h.01M11 12h6"/></symbol>
  <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
 </svg>
 <aside id="sidebar" aria-label="Views and filters">
@@ -4220,7 +4221,7 @@ dl.dt dd{margin:0;word-break:break-word}
   <div id="fsecs"></div>
  </div>
  <div class="sb-foot">
-  <details id="bkh"><summary class="nv" title="Backup health"><svg class="ic"><use href="#i-share"/></svg><span class="lbl">Backup</span><span class="ct" id="c-bkh"></span></summary><div id="bkhb" class="hint" aria-live="polite"></div></details>
+  <details id="bkh"><summary class="nv" title="Backup health"><svg class="ic"><use href="#i-drive"/></svg><span class="lbl">Backup</span><span class="ct" id="c-bkh"></span></summary><div id="bkhb" class="hint" aria-live="polite"></div></details>
   <button type="button" class="nv" id="bkeys" title="Keyboard shortcuts (?)" aria-keyshortcuts="?" aria-haspopup="dialog"><svg class="ic"><use href="#i-keys"/></svg><span class="lbl">Keyboard shortcuts</span><span class="ct"><kbd>?</kbd></span></button>
  </div>
 </aside>
@@ -5487,6 +5488,8 @@ $("#csize").oninput=()=>{document.documentElement.style.setProperty("--crop",$("
 // ---------------------------------------------------------------- start
 layout();buildSections();syncUI();
 loadFacets().then(()=>reset()).then(attachJob).catch(loadError);
+// On this day past midnight: the sidebar counts follow the local date (the list re-reads on its next load)
+let dayNow=new Date().toDateString();setInterval(()=>{const d=new Date().toDateString();if(d!==dayNow){dayNow=d;loadFacets().catch(()=>{})}},60000);
 </script></body></html>
 """
 

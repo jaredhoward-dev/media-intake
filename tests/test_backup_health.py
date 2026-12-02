@@ -207,6 +207,9 @@ class BackupHealth(unittest.TestCase):
         self.assertIn("backup_health.summary()", src)
         self.assertIn('id="bkh"', src)
         self.assertIn('api("/api/backup")', src)
+        # its own drive icon, not the share arrow
+        self.assertRegex(src, r'<symbol id="i-drive" viewBox="0 0 24 24">')
+        self.assertRegex(src, r'<details id="bkh"><summary[^>]*><svg class="ic"><use href="#i-drive"/>')
 
 
 if __name__ == "__main__":
