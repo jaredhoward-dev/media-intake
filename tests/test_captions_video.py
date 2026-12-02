@@ -174,6 +174,7 @@ class Run(unittest.TestCase):
         self.assertEqual((code, c["refused"], c["todo"]), (0, 1, 1))
         self.assertEqual((Stub.requests, self.sampled()), ([], []))  # a dry run samples nothing
 
+    @NEEDS_EXIFTOOL  # a run with something to do checks for exiftool before any frame is read
     def test_a_failed_frame_read_leaves_the_video_uncaptioned(self):
         broken = clip(os.path.join(self.vids, "2026", "broken.mp4"))
         empty = clip(os.path.join(self.vids, "2026", "empty.mov"))
