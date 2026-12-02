@@ -76,6 +76,7 @@ import owner  # noqa: E402  (owner decisions: Owner|keep / not-trash / trash)
 import vlm_trash  # noqa: E402  (TRASH_MIN, junk_score, REASON_WORDS: stdlib only at import)
 import places  # noqa: E402  (My places: Place|<name>, <state>/places.json)
 import plugins  # noqa: E402  (extra tabs: gallery_views())
+import text_search  # noqa: E402  (Text in photos: search --text's code, stdlib only)
 import recog  # noqa: E402  (people and pets: the store, names, suggestions, crops; numpy only when used)
 import review_ui as R  # noqa: E402  (server guards, media with Range, sizes)
 
@@ -1695,6 +1696,22 @@ class App:
                 out.append((float(m.group(1)), self.by_path[m.group(2)]))
         return out
 
+    def text_hits(self, q):
+        """Text in photos: ([item id], note) of the library files whose photo text or local caption holds every
+        word of q, best first: text_search.find, the code search --text runs, in this process (stdlib only, no
+        model). Flagged, quarantined, erased and trashed content never matches; listing drops gone items."""
+        key = ("text", q)
+        if key not in self.search_cache:
+            try:
+                found = text_search.find(q, STATE)
+            except text_search.Unreadable as e:
+                return [], (f"The text index can't be read ({e}): check ocr-text.db in the state folder, or delete "
+                            "it and run media-intake index --text")
+            self.search_cache[key] = [self.by_path[p] for _, p in found if p in self.by_path]
+            if len(self.search_cache) > 16:
+                self.search_cache.pop(next(iter(self.search_cache)))
+        return self.search_cache[key], f"Text in photos: {q}"
+
     # ---------------------------------------------- items
     def live(self, i):
         return 0 <= i < len(self.items) and not self.items[i]["gone"]
@@ -2090,6 +2107,9 @@ class App:
                     return dict(total=0, items=[], ranked=True, note=f"Find similar didn't work: {e}")
             ids, ranked = [i for _, i in self.search_cache[key]], True
             note = f"Similar to {os.path.basename(self.items[si]['path'])}"
+        elif q and f.get("qtext"):  # Text in photos: the words in photos and local captions, as search --text
+            ids, note = self.text_hits(q)
+            ranked = True
         elif q:
             self.text_checked.wait(timeout=30)
             if self.text_why is None:
@@ -3658,6 +3678,7 @@ kbd{font:600 11px/1 ui-monospace,monospace;border:1px solid currentColor;border-
 #q{width:100%;height:36px;padding:0 10px 0 34px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 #q:focus-visible{outline-offset:0}
 .hint{font-size:12px;color:var(--mut);margin:6px 2px 0}
+.qtext{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut);margin:6px 2px 0;cursor:pointer}
 .hint summary{cursor:pointer;list-style:none}
 .hint summary::-webkit-details-marker{display:none}
 .hint summary::after{content:" (why)";color:var(--acc)}
@@ -4091,6 +4112,7 @@ dl.dt dd{margin:0;word-break:break-word}
  </nav>
  <div class="sb-search">
   <div class="field"><svg class="ic"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search photos &amp; videos" aria-label="Search" autocomplete="off"></div>
+  <label class="qtext" title="Search the words in photos and their local captions (media-intake search --text)"><input type="checkbox" id="qtext"> Text in photos</label>
   <div id="qhint" class="hint" hidden></div>
  </div>
  <div id="filters" role="region" aria-label="Filters">
@@ -4244,7 +4266,7 @@ async function api(path,body){const o={credentials:"same-origin"};if(body!==unde
  const r=await fetch(path,o);let j={};try{j=await r.json()}catch(e){}
  if(!r.ok){const er=new Error(j.error||("HTTP "+r.status));er.busy=!!j.busy;er.status=r.status;throw er}return j}
 function filt(){const f={};for(const k of ACTIVE.concat(["aimin","days"]))if(F[k])f[k]=F[k];
- if(f.ai!=="trash")delete f.aimin;if(f.used!=="unused")delete f.days;const q=$("#q").value.trim();if(q)f.q=q;if(simId!==null){f.similar=simId;delete f.q}
+ if(f.ai!=="trash")delete f.aimin;if(f.used!=="unused")delete f.days;const q=$("#q").value.trim();if(q)f.q=q;if(q&&$("#qtext").checked)f.qtext="1";if(simId!==null){f.similar=simId;delete f.q;delete f.qtext}
  if(view==="sug"){f.view="suggest";if(J.why)f.why=J.why;f.jmin=J.min}return f}
 function qs(o){return Object.entries(o).map(([k,v])=>encodeURIComponent(k)+"="+encodeURIComponent(v)).join("&")}
 function monthName(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLocaleString(undefined,{month:"long",year:"numeric"})}
@@ -4611,7 +4633,7 @@ function syncUI(){$$("button[data-k]").forEach(b=>b.setAttribute("aria-pressed",
  const C=$("#chips");C.replaceChildren();
  const chip=(text,fn)=>{const c=el("span","chip"),x=el("button","x","×");c.append(el("span",null,text));x.type="button";x.setAttribute("aria-label","Remove "+text);x.onclick=fn;c.append(x);C.append(c)};
  if(simId!==null)chip("Similar to "+simName,()=>{simId=null;syncUI();reset()});
- const q=$("#q").value.trim();if(q&&simId===null)chip("Search: "+q,()=>{$("#q").value="";syncUI();reset()});
+ const q=$("#q").value.trim();if(q&&simId===null)chip(($("#qtext").checked?"Text in photos: ":"Search: ")+q,()=>{$("#q").value="";syncUI();reset()});
  const na=navActive();activeKeys().forEach(k=>{if((k==="event"&&na==="ev")||(k==="myplace"&&na==="pl")||(k==="who"&&na==="who"))return;chip(NAMES[k]+": "+chipVal(k),()=>setF(k,""))});
  if(C.children.length>1){const a=el("button","link","Clear all");a.type="button";a.onclick=clearAll;C.append(a)}
  C.hidden=!C.children.length||plugView();
@@ -5253,6 +5275,7 @@ $$(".nv[data-v]").forEach(b=>b.onclick=()=>{const v=b.dataset.v;
  else if(v==="sug"||v.startsWith("p-")||v==="names"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};setView(v)}
  else{F={aimin:F.aimin};if(v==="recent")F.added=String((facets&&facets.recent_days)||30);if(v==="child")F.review="child-in-shot";if(v==="untagged")F.review="untagged";if(v==="fav")F.review="favorite";if(v==="dates")F.dates="all";$("#q").value="";setView("lib")}
  if(mqPhone.matches&&drawer){drawer=false;layout()}});
+$("#qtext").onchange=()=>{if($("#q").value.trim()&&simId===null){syncUI();reset()}};
 let qt=null;$("#q").oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{simId=null;syncUI();reset()},500)};
 $("#close").onclick=()=>{confirmBox("Stop the gallery server?",["The page stops working until you run media-intake gallery again. A Trash, Erase or Share that is already running keeps going on its own."],false,
  async()=>{try{await api("/api/close",{})}catch(e){}document.body.replaceChildren(el("p","empty big","Gallery stopped. You can close this tab."))});$("#mgo").textContent="Stop the server"};
