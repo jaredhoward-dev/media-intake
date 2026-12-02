@@ -1121,6 +1121,13 @@ def named_heads(named):
     return heads, alias
 
 
+def who_key(tag):
+    """A People|<Name> / Pets|<Name> tag as the sidebar counts and filters it: its prefix and the name's
+    recog.name_key, so People|Rex and People|rex are one name there (named_heads' rule)."""
+    pre, _, name = tag.partition("|")
+    return pre + "|" + recog.name_key(name)
+
+
 class Rec:
     """The recognition store as the gallery sees it: opened only when its file exists (never created here), one
     connection shared by the server's threads, every use under self.lock. A store deleted (or replaced) since is
@@ -1216,7 +1223,9 @@ class Rec:
     # ------------------------------------------ read
     def facet(self, tagged):
         """The sidebar's People & Pets: per kind the owner names with the number of library items tagged with
-        each (tagged: {tag: count}), clusters still to name and suggestions waiting. None without a store."""
+        each (tagged: {who_key: count}), clusters still to name and suggestions waiting. None without a store.
+        Spellings with one recog.name_key ("Rex" and "rex") are one entry, shown as named_heads picks for the
+        Named view, with their counts together; alias: {shown: [the other spellings]}, for those with any."""
         with self.lock:
             c = self.conn()
             if c is None:
@@ -1234,15 +1243,20 @@ class Rec:
                             per[r["name"]][1] += 1
                         else:
                             per[r["name"]][0].add(r["cluster"])
-                    names = sorted(((n, tagged.get(pre + n, 0), len(v[0]), v[1]) for n, v in per.items() if v[0]),
+                    heads, alias = named_heads([dict(name=n) for n, v in per.items() for _ in v[0]])
+                    spells = collections.defaultdict(list)  # every spelling of a key, suggestion-only ones too
+                    for n in per:
+                        spells[recog.name_key(n)].append(n)
+                    names = sorted(((h, tagged.get(pre + k, 0), len(set().union(*(per[n][0] for n in spells[k]))),
+                                     sum(per[n][1] for n in spells[k])) for k, h in heads.items()),
                                    key=lambda x: (-x[1], x[0].casefold()))
                     todo = c.execute("SELECT COUNT(*) FROM (SELECT cluster FROM detections WHERE kind=? AND cluster IS "
                                      "NOT NULL GROUP BY cluster HAVING SUM(name IS NOT NULL) = 0)",
                                      (k,)).fetchone()[0]
                     sugg = c.execute("SELECT COUNT(*) FROM detections WHERE kind=? AND how='suggested' AND name != ?",
                                      (k, recog.IGNORED)).fetchone()[0]
-                    out.append(dict(kind=k, prefix=pre, names=[list(x) for x in names], unnamed=todo, suggestions=sugg,
-                                    run=self.run(c, k)))
+                    out.append(dict(kind=k, prefix=pre, names=[list(x) for x in names], alias=alias, unnamed=todo,
+                                    suggestions=sugg, run=self.run(c, k)))
             except sqlite3.Error:
                 return None
         return dict(kinds=out) if out else None
@@ -1915,9 +1929,8 @@ class App:
                 c["label"][t] += 1
             for t in it["mine"]:
                 c["mine"][t] += 1
-            for t in it["tags"]:
-                if t.startswith(WHO_PREFIXES):
-                    who[t] += 1
+            for w in {who_key(x) for x in it["tags"] if x.startswith(WHO_PREFIXES)}:  # Rex and rex: once
+                who[w] += 1
         out = {k: sorted(v.items(), key=lambda x: (-x[1], x[0])) for k, v in c.items()}
         out["month"] = sorted(c["month"].items(), reverse=True)
         self.text_checked.wait(timeout=0.05)
@@ -2003,7 +2016,8 @@ class App:
             return False
         if f.get("mine") and f["mine"] not in it["mine"]:
             return False
-        if f.get("who") and f["who"] not in t:  # a person or pet: the People|<Name> / Pets|<Name> tag you confirmed
+        if f.get("who") and f["who"] not in t and who_key(f["who"]) not in {
+                who_key(x) for x in t if x.startswith(WHO_PREFIXES)}:  # a person or pet: its tag, in any spelling
             return False
         if f.get("ym") and not it["date"].startswith(f["ym"]):
             return False
@@ -4394,7 +4408,7 @@ function whoName(t){t=t||"";return t.slice(t.indexOf("|")+1)}
 function showWho(t){F={aimin:F.aimin,who:t};$("#q").value="";if(vi>=0)closeViewer();setView("lib");if(mqPhone.matches&&drawer){drawer=false;layout()}}
 // each name: its button (the grid of that name) and a pencil beside it (the name menu: Rename…, Merge into…, Remove name…)
 function renderRec(){const R=facets&&facets.rec,L=$("#reclist");L.replaceChildren();$("#recsec").hidden=!R;if(!R)return;let un=0,sg=0;
- R.kinds.forEach(k=>{un+=k.unnamed;sg+=k.suggestions;k.names.forEach(([n,c])=>{const t=k.prefix+n,row=el("div","nvrow"),b=el("button","nv");b.type="button";b.dataset.who=t;b.title=RW[k.kind].title+": "+n;
+ R.kinds.forEach(k=>{un+=k.unnamed;sg+=k.suggestions;k.names.forEach(([n,c])=>{const t=k.prefix+n,row=el("div","nvrow"),b=el("button","nv");b.type="button";b.dataset.who=t;b.title=RW[k.kind].title+": "+n+(recAlias(k,n).length?" (also written "+recAlias(k,n).join(", ")+")":"");
   b.insertAdjacentHTML("beforeend",k.kind==="pet"?'<svg class="ic"><use href="#i-paw"/></svg>':'<svg class="ic"><use href="#i-face"/></svg>');b.append(el("span","lbl",n),el("span","ct",fmt(c)));b.onclick=()=>{hintSeen();showWho(t)};
   const p=el("button","nvpen");p.type="button";p.dataset.whomenu=t;p.setAttribute("aria-label",RW.menu+": "+n);p.title=RW.menu;p.setAttribute("aria-haspopup","dialog");
   p.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-pen"/></svg>');p.onclick=()=>{hintSeen();nameMenu(recEntry(k.kind,n))};row.append(b,p);L.append(row)})});
@@ -4402,9 +4416,12 @@ function renderRec(){const R=facets&&facets.rec,L=$("#reclist");L.replaceChildre
  $("#rechint").hidden=LS.get("rechint","0")==="1"||!R.kinds.some(k=>k.names.length)}
 function hintSeen(){LS.set("rechint","1");$("#rechint").hidden=true}
 $("#rechintx").onclick=hintSeen;
-// a name as /api/facets lists it: {kind, name, tag, items (files tagged), clusters, sugg (waiting), run}, or null
-function recEntry(kind,name){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===kind),x=k&&k.names.find(v=>v[0]===name);
- return x?{kind,name,tag:k.prefix+name,items:x[1],clusters:x[2],sugg:x[3],run:k.run}:null}
+// a name as /api/facets lists it: {kind, name, tag, items (files tagged), clusters, sugg (waiting), run, alias}, or null.
+// One entry holds every spelling of a name ("Rex" and "rex", k.alias); asked for another spelling, its counts are the
+// entry's and alias is empty, so the name actions act on that spelling
+function recAlias(k,n){return (k&&k.alias&&Object.hasOwn(k.alias,n)&&k.alias[n])||[]}
+function recEntry(kind,name){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===kind),x=k&&k.names.find(v=>v[0]===name||recAlias(k,v[0]).includes(name));
+ return x?{kind,name,tag:k.prefix+name,items:x[1],clusters:x[2],sugg:x[3],run:k.run,alias:x[0]===name?recAlias(k,name):[]}:null}
 function whoEntry(t){const R=facets&&facets.rec,k=R&&t&&R.kinds.find(x=>t.startsWith(x.prefix));return k?recEntry(k.kind,t.slice(k.prefix.length)):null}
 function nameSummary(e){return [RW[e.kind].one,plural(e.items,"file"),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · ")}
 // the name-level actions (every cluster with the name; POST /api/rec/rename-name, merge-name, remove-name, not-here)
@@ -4419,6 +4436,7 @@ async function afterName(j,e,removed){closeModal();toast(j.result,j.undo);if(F.w
  await loadFacets().catch(()=>{});await afterRec();focusAfter(j.who||null)}
 function nameMenu(e,item){if(!e){errorToast(RW.notMine);return}const m=el("div","wmenu"),mk=(t,f)=>{const b=el("button","btn",t);b.type="button";b.onclick=f;m.append(b);return b};
  mk("Rename…",()=>askRenameName(e));if(otherNames(e).length)mk("Merge into…",()=>askMergeName(e));
+ (e.alias||[]).forEach(a=>mk("Merge "+a+" into "+e.name+"…",()=>askMergeName(recEntry(e.kind,a),e.name)));
  if(item)mk("Not this one",()=>askNotHere(e,item));
  if(e.sugg)mk("Review suggestions ("+fmt(e.sugg)+")",()=>reviewSugg(e));
  if(!(view==="lib"&&F.who===e.tag&&vi<0))mk("Show its photos",()=>{closeModal();showWho(e.tag)});
@@ -4428,7 +4446,7 @@ function askRenameName(e){const w=RW[e.kind];
  askField("Rename "+e.name+"?",["Every "+w.noun+" named "+e.name+" gets the new name: "+plural(e.clusters,"cluster")+" in "+plural(e.items,"file")+(e.sugg?", and the "+plural(e.sugg,"suggestion")+" waiting":"")+". The tags in their sidecars change with it; your own tags stay.",
   "A name that looks like another one you gave (the same but for case or spacing) is refused: Merge into… makes two names one. Undo is in the message afterwards."],"New name",e.name,
   async()=>{const v=$("#mfield").value,why=recProblem(v);if(why)throw new Error(why);await afterName(await namePost("rename-name",e,{to:v.trim()}),e)},null);$("#mgo").textContent="Rename"}
-function otherNames(e){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===e.kind);return k?k.names.map(x=>x[0]).filter(n=>n!==e.name):[]}
+function otherNames(e){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===e.kind);return k?k.names.flatMap(x=>[x[0],...recAlias(k,x[0])]).filter(n=>n!==e.name):[]}
 // into: the name picked to start with (a heading's "Merge rex into Rex")
 function askMergeName(e,into){const w=RW[e.kind],others=otherNames(e);
  if(!others.length){closeModal();errorToast("There is no other "+w.one.toLowerCase()+" named yet to merge "+e.name+" into.");return}
