@@ -141,7 +141,10 @@ close the PR.
   burst stacks: the cover and its count badge, X and `x` to open and close
   with focus back on the cover, a closed stack's selection and Keep acting on
   the cover only, the large view stepping over hidden shots, and a near-copy
-  from the same second never stacked. `test_browser_gallery_select_all.py`
+  from the same second never stacked. `test_browser_gallery_live.py` runs the
+  Live Photo guard: Trash or Erase of one half refused in the dialog, naming
+  the other half, with no job started; both halves get the usual dialog.
+  `test_browser_gallery_select_all.py`
   runs Select all: the button, Ctrl+A and Cmd+A, a closed stack adding its
   cover only, a filter respected, Ctrl+A in a text field left alone, Esc
   clearing, Trash and Erase keeping their confirmations, and a paged grid

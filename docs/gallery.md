@@ -134,7 +134,9 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   Suggested junk shows two columns, Keep and Trash inside each tile.
 - **Live Photos**: Trash or Erase of one half of an iPhone Live Photo (the
   still or its MOV) while the other half stays is refused, naming the other
-  half; select both ([intake.md](intake.md), "Live Photos").
+  half; select both ([intake.md](intake.md), "Live Photos"). The refusal
+  shows in the confirm dialog once its button is pressed, and no job starts
+  (`tests/browser/test_browser_gallery_live.py`).
 - **Selection bar**: **Keep**, **Trash**, **Erase**, **More…** and **Clear**
   (Esc) on one row, down to a 360 px phone, with the count beside them or on a
   line above when there is no room. A narrow bar drops the key hints, and a
