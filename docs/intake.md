@@ -735,11 +735,13 @@ pairs them:
    one stem (`IMG_1.HEIC` and `IMG_1.JPG`) without ids pair neither, since
    which one is the Live Photo is unknown.
 
-**Deleting one half is refused.** `trash`, `forget` and the gallery's Trash
-and Erase refuse, before anything is asked or deleted, when a file named is
-half of a Live Photo whose other half is still on disk and was not named too:
-the message names each partner ("IMG_1234.HEIC goes with
-.../IMG_1234.MOV"), and nothing goes. Select both halves to delete the Live
+**Deleting one half is refused.** `trash`, `forget`, `to-records --finish`
+and the gallery's Trash and Erase refuse when a file named is half of a Live
+Photo whose other half is still on disk and was not named too: the message
+names each partner ("IMG_1234.HEIC goes with .../IMG_1234.MOV"), and nothing
+goes. The CLI refuses before anything is asked or deleted; the gallery checks
+when the confirm dialog's button is pressed (after you confirm), and shows the
+refusal in that dialog before any job starts. Select both halves to delete the Live
 Photo whole. To drop only one half on purpose (keep the still, lose the
 motion), the CLI takes `--split-live-photo`: each kept partner is named in
 the output, and a dry run's command to copy keeps the flag. The gallery has no

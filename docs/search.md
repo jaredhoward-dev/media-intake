@@ -170,6 +170,13 @@ media-intake index --text      # read the words in library photos scanned before
   `search --text` (left out as it reads), and its row is dropped by the next
   `index --text` (counted as `pruned`), or at once by `erase`, `forget` and
   `trash`.
+  This goes by content, not by file: once content is trashed (its sha256 in
+  `trashed.json`), a library copy of the same bytes kept elsewhere never
+  matches `search --text` or the gallery's Text in photos either, by its text
+  or by its caption. That is on purpose, for privacy: what you threw away
+  does not come back through a search. Taking the file back out of the
+  desktop trash does not bring it back to these searches either:
+  `trashed.json` keeps its sha256.
   Videos have no text kept.
 - **Erase covers it.** `erase`, `forget`, `trash` and `sweep-erased --yes`
   delete the rows of what they remove (by sha256; sqlite's `secure_delete`
