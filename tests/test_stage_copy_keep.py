@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """stage_copy: a staged file gets the mode a plain copy gets (not the 0600 of its temporary copy), and a failed
-re-copy of a changed source keeps the earlier verified copy (and stage keeps its manifest entry).
+re-copy of a changed source keeps the earlier verified copy in raw/ (but stage drops its manifest entry, so
+offload never trusts an entry for an earlier version).
 
   python3 -I -m unittest discover -s tests -p test_stage_copy_keep.py
 
@@ -110,7 +111,7 @@ class KeepVerified(unittest.TestCase):
 
 
 class StageManifest(unittest.TestCase):
-    """intake stage: the kept copy keeps its manifest entry; the run still fails."""
+    """intake stage: a failed re-copy of a changed source drops its manifest entry; the run still fails."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="stage-keep-cli-")
@@ -134,7 +135,7 @@ class StageManifest(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", INTAKE, "stage", self.root, "--kind", "drive", "--batch", "b1"],
                               env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
-    def test_failed_restage_keeps_the_entry(self):
+    def test_failed_restage_of_a_changed_source_drops_the_entry(self):
         self.assertEqual(self.stage().returncode, 0)
         b = os.path.join(self.state, "batches", "b1")
         with open(os.path.join(b, "manifest.json")) as f:
@@ -152,8 +153,26 @@ class StageManifest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("1 file failed the checksum-verified copy", r.stderr)
         with open(os.path.join(b, "manifest.json")) as f:
-            self.assertEqual(json.load(f)["files"][rel], before[rel], "the earlier staged copy stays staged")
-        self.assertTrue(os.path.isfile(os.path.join(b, "raw", rel)))
+            after = json.load(f)["files"]
+        self.assertNotIn(rel, after, "an entry for the earlier version would let offload delete the changed source")
+        self.assertEqual({k: v for k, v in before.items() if k != rel}, after, "the other files stay staged")
+        self.assertTrue(os.path.isfile(os.path.join(b, "raw", rel)), "the earlier verified copy stays in raw/")
+
+
+class SourceMatches(unittest.TestCase):
+    def test_only_the_recorded_size_and_mtime_match(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.jpg")
+            with open(p, "wb") as f:
+                f.write(b"x" * 10)
+            st = os.stat(p)
+            rec = dict(rel="a.jpg", size=st.st_size, mtime_ns=st.st_mtime_ns, sha="0" * 64)
+            self.assertTrue(stage_copy.source_matches(rec, p))
+            self.assertFalse(stage_copy.source_matches(dict(rec, mtime_ns=st.st_mtime_ns + 1), p))
+            self.assertFalse(stage_copy.source_matches(dict(rec, size=11), p))
+            for bad in (None, {}, dict(rec, size="x")):
+                self.assertFalse(stage_copy.source_matches(bad, p))
+            self.assertFalse(stage_copy.source_matches(rec, os.path.join(d, "gone.jpg")))
 
 
 if __name__ == "__main__":

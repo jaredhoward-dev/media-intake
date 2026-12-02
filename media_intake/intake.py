@@ -583,10 +583,15 @@ def cmd_stage(a):
     _, failed, resumed = stage_copy.stage_files(files, raw, bdir(a.batch), workers, prog.tick, a.skip_failed)
     gave_up = stage_copy.load_skipped(bdir(a.batch))  # --skip-failed: failed twice, never staged
     prev = (load(os.path.join(bdir(a.batch), "manifest.json"), {}) or {}).get("files") or {}
+    journal = stage_copy.load_journal(bdir(a.batch)) if failed else {}
     for path, rel in files:
-        if rel in failed or rel in gave_up:
-            if rel in prev and os.path.isfile(os.path.join(raw, rel)):  # the verified copy of its earlier version
-                man[rel] = prev[rel]  # stage_copy kept: it stays staged as it was (its old size and source)
+        if rel in gave_up:  # never staged, never offloaded: offload checks only the size against an entry
+            continue
+        if rel in failed:
+            # The earlier entry stays only while the source is still the version its verified copy came from;
+            # a source changed in place (even to the same size) must not keep an entry offload would trust.
+            if rel in prev and os.path.isfile(os.path.join(raw, rel)) and stage_copy.source_matches(journal.get(rel), path):
+                man[rel] = prev[rel]
             continue
         st = os.stat(path)
         origin = os.path.join(os.path.abspath(a.origin), rel) if a.origin else path
