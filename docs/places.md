@@ -18,7 +18,9 @@ any file the tool shares:
 - **The terminal** shows names and counts, never a coordinate, unless you
   pass `--show-coords` (`places list`, `places suggest`).
 - **The gallery page** never gets a coordinate: "Add a place here…" sends the
-  item's id and the server uses that file's GPS.
+  item's id and the server uses that file's GPS. The **Map** gets screen
+  positions on its own drawing, never a place's point or radius
+  ([gallery.md](gallery.md), "Map").
 - **Share** copies (`share-copy`, the gallery's Share) carry no place name and
   no GPS: the sidecar is never copied and the copy's own metadata is stripped
   ([gallery.md](gallery.md), Share).
@@ -131,6 +133,13 @@ space) is refused.
   (`POST /api/place/probable`, `{"id": item, "place": id, "yes": bool}`).
   Nothing is written until you answer: Yes adds the tag; No records it, and
   that place is never suggested for that item again.
+- **Map** (the first entry under Places): your photos' GPS points as dots
+  on a plain SVG with a latitude / longitude grid, and each of your places
+  inside the drawn area as a pin with its name. No map tiles: nothing is
+  fetched or downloaded, so where your photos were taken never reaches a
+  map server. A place outside the photos' area isn't drawn; its radius
+  isn't either. A dot opens its items in the grid ([gallery.md](gallery.md),
+  "Map").
 - The large view's Details show **My place** beside **Place** (the city).
   Every name is put on the page as text, never as markup.
 

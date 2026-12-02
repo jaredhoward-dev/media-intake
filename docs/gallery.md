@@ -48,7 +48,7 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   change time, Possible child = `Review|child-in-shot`,
   Untagged, **Dates to check** (below), **On this day** (below); then **Events** with counts, the eight largest and "All N events";
   then **Albums** with counts ("Albums", below);
-  then **Places** (below); then, only once people and pets recognition has a store, **People & Pets**:
+  then **Places** with the **Map** at its top (below); then, only once people and pets recognition has a store, **People & Pets**:
   each person and pet you named with the number of items tagged with the
   name and a pencil for its name menu, and **Name faces & pets** with "N to
   do", the clusters still to name plus the suggestions waiting, below),
@@ -410,6 +410,28 @@ page's own handlers and fails when the list leaves one out.
   item's point, and an item without GPS can show a **Probably at …**
   suggestion to answer Yes or No. The page never gets a coordinate: see
   [places.md](places.md), "In the gallery".
+- **Map** (first under Places): where your photos and videos were taken,
+  drawn on a plain SVG with **no map tiles**: nothing is fetched from any
+  server, online or offline, and no tile set is downloaded. `GET /api/map`
+  (`media_intake/map_view.py`) projects the GPS points the gallery already
+  reads from the sidecars (Web Mercator, fitted to the points' bounds; a
+  set either side of the 180th meridian is drawn across it, not round the
+  world), groups them into 40-unit squares of the 1000 x 600 drawing, and
+  sends each group as a dot sized by its count, a latitude / longitude
+  graticule at a round step (at most six lines each way, labelled), and your
+  named places inside the frame as labelled pins. The heading says how many
+  items have a location and how many without one aren't shown. Only live
+  items are drawn: flagged, quarantined and erased files are never in the
+  gallery, and trashed or gone ones drop out like everywhere else. A click
+  (or Enter / Space on a focused dot) opens the grid on that dot's square:
+  the `bbox=<south>,<west>,<north>,<east>` filter (degrees, edges included;
+  west greater than east crosses the 180th meridian), shown as a **Map**
+  chip you can clear and combined with every other filter in `App.matches`.
+  What the page gets is screen positions, counts, the squares' boxes
+  (rounded outward to 5 decimals, so a box holds every point its dot drew)
+  and the graticule labels; never an item's or a place's own coordinates,
+  its path, or which items a dot holds. Names go on the map as text, never
+  markup.
 - **Plugin tabs**: any view a plugin adds through `gallery_views()`, with its
   routes under `/plugin/<id>/` ([plugins.md](plugins.md)).
 
@@ -817,7 +839,8 @@ the gallery reads that store and never creates one. Words:
 ## Filters (all combinable)
 
 Project, Source, Event, Place (the city: a `Place|` tag with a comma), My place
-(`myplace=<id>`: one of your named places, from the Places list), year or month, Looks like (any `Label|*`), my
+(`myplace=<id>`: one of your named places, from the Places list), Map area (`bbox=s,w,n,e`: a dot on the Map,
+only items with GPS inside the box; a malformed box matches nothing), year or month, Looks like (any `Label|*`), my
 tags, Flags (Tagged as junk = `Review|maybe-trash`, Possible child =
 `Review|child-in-shot`, Untagged = `Review|untagged-*` or no tags, Favorite =
 `xmp:Rating` >= 5), Junk check
@@ -1388,7 +1411,11 @@ only, every byte of HTML/CSS/JS inline (no CDN, fonts or scripts), bound to
 127.0.0.1 on a random port, a random token swapped for an HttpOnly
 SameSite=Strict cookie, a Host check against DNS rebinding, a CSRF value and
 an Origin check on every POST, `no-store` and a strict CSP on every response,
-media by opaque id only (never a path), Range requests for video. Plugin
+media by opaque id only (never a path), Range requests for video. The Map
+draws its own SVG and fetches no tiles: the CSP's `default-src 'none'` with
+`img-src`, `media-src` and `connect-src 'self'` would block any other
+server anyway, and `tests/test_map_view.py` checks the page names no
+external URL or tile template. Plugin
 routes run only after the same token, Host, Origin and CSRF checks. Face and
 pet crops (`/r/<id>`) follow the same rules and the ones under "People and
 pets" above.
@@ -1404,6 +1431,13 @@ items and making 240 thumbnails (about 20 ms each for a 1600 x 1200 JPEG). A
 cold read from disk will be slower.
 
 ## Test
+
+`python3 -I -m unittest discover -s tests -p test_map_view.py`: the Map's projection (round trip, fit
+inside the padding, one point centred, the 180th meridian), clusters and their boxes (each box holds
+exactly its dot's points, across 180 too, never a point's own coordinate), the `bbox` parser and test,
+the graticule's step and labels, `App.map_data` and `App.matches` on synthetic items (gone and
+GPS-less items left out, `bbox` narrowing with another filter), the CSP, and a page with no external URL
+or tile template.
 
 `python3 -I -m unittest discover -s tests -p test_gallery_people.py`: People & Pets on a
 synthetic recognition store built through recog's API with a mock detector
