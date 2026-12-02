@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Local captions: a short description of each photo from the local vision model, for `search --text`.
+"""Local captions: a short description of each photo or video from the local vision model, for `search --text`.
 
-  media-intake captions FILE...                 caption these library photos
-  media-intake captions --all [--inhibit]       every library photo (overnight; resumable)
+  media-intake captions FILE...                 caption these library photos and videos
+  media-intake captions --all [--inhibit]       every library photo and video (overnight; resumable)
   media-intake captions --all --dry-run         how many an overnight run would caption
   options: --redo (caption again), --host http://127.0.0.1:PORT, --allow-cpu
 
 Off by default: nothing else runs it (not intake, the queue or tag). It uses vlm-trash's client as is
 (vlm_trash.py): Ollama on 127.0.0.1 only (any other host refused, proxies bypassed), the model pinned by its
-digest in pins.json, the same downscaled in-memory JPEG, the GPU check after the first photo, and keep_alive 0
-on the last request. Photos only; videos are not captioned.
+digest in pins.json, the same downscaled in-memory JPEG, the GPU check after the first file, and keep_alive 0
+on the last request.
 
-The caption goes in the photo's XMP sidecar, in this tool's own XMP namespace (never a field you or another
+Videos: the frames vlm-trash samples (vlm_trash.video_jpegs: scan_sensitive.video_frames, VIDEO_FRAMES of them,
+fewer for a short clip; GStreamer only through its safe-path link, never a pipeline built from a file name) go
+in one request, in order, with VIDEO_PROMPT, and the one caption goes in the video's sidecar as a photo's does.
+A frame read that fails or gives no frame leaves the video uncaptioned (`undecodable`), tried again next run;
+it is never captioned from nothing.
+
+The caption goes in the file's XMP sidecar, in this tool's own XMP namespace (never a field you or another
 program writes, never a keyword): XMP-mediaintake:Caption, plus XMP-mediaintake:CaptionModel naming the model.
 The model must answer {"caption": "..."}; the text is kept on one line, without control characters, at most
 MAX_CHARS characters; anything else (malformed, empty, a truncated prompt, a network error) writes nothing.
@@ -23,7 +29,7 @@ scan flagged, quarantined or erased (label.refused()), and anything outside the 
 folders. An explicit list with a refused file exits 3, sending nothing.
 
 Resumable: <state>/captions-progress.json (0600) records path, size+mtime and model digest (never a caption),
-saved with the sidecars every CHUNK photos; a photo is skipped when that record matches and its sidecar holds
+saved with the sidecars every CHUNK files; a file is skipped when that record matches and its sidecar holds
 this model's caption. Sidecars are written under the library lock. A caption lives only in its sidecar, which
 erase, forget and trash delete with the file; the progress file drops paths that are gone on each save.
 Output is counts only: progress lines and a summary on stderr, the counts as one JSON line on stdout.
@@ -42,6 +48,10 @@ CHUNK = 25
 PROMPT = ("Describe this photo in one short sentence of at most 20 words: what or who is in it, what is "
           "happening, and the kind of place. Plain words only. Do not copy out any text, numbers, names or "
           'addresses you can read in it. Answer only JSON: {"caption": "..."}.')
+VIDEO_PROMPT = ("These pictures are frames taken in order from one short video. Describe the video in one short "
+                "sentence of at most 20 words: what or who is in it, what is happening, and the kind of place. "
+                "Plain words only. Do not copy out any text, numbers, names or addresses you can read in it. "
+                'Answer only JSON: {"caption": "..."}.')
 SCHEMA = {"type": "object", "required": ["caption"], "properties": {"caption": {"type": "string"}}}
 # exiftool learns this tool's namespace from a config file (-config must be its first argument)
 EXIFTOOL_CONFIG = f"""%Image::ExifTool::UserDefined = (
@@ -140,15 +150,38 @@ def parse(resp, num_ctx=None):
     return clean(v["caption"]) or BAD
 
 
-def ask(host, jpeg):
+def ask(host, jpeg, prompt=PROMPT):
+    """The caption for one JPEG (bytes), or for a video's frames (a list of JPEGs, sent in one request)."""
     import base64, urllib.error, vlm_trash
-    body = {"model": vlm_trash.MODEL, "prompt": PROMPT, "images": [base64.b64encode(jpeg).decode()],
+    jpegs = [jpeg] if isinstance(jpeg, (bytes, bytearray)) else list(jpeg)
+    if not jpegs:
+        return BAD  # never captioned from nothing
+    body = {"model": vlm_trash.MODEL, "prompt": prompt, "images": [base64.b64encode(j).decode() for j in jpegs],
             "stream": False, "format": SCHEMA, "keep_alive": vlm_trash.KEEP_ALIVE, "think": False,
             "options": {"temperature": 0, "num_ctx": vlm_trash.NUM_CTX, "seed": 0}}
     try:
         return parse(vlm_trash._call(host, "/api/generate", body))
     except (OSError, ValueError, urllib.error.URLError):
         return BAD
+
+
+def video_jpegs(path):
+    """A video's sampled frames as in-memory JPEGs (vlm_trash.video_jpegs, the frames vlm-trash judges), or None
+    when no frame decodes or any frame read fails: such a video is left uncaptioned, never captioned from nothing."""
+    import vlm_trash
+    try:
+        frames = vlm_trash.video_jpegs(path)
+    except Exception:  # a frame Pillow can't open, a full disk: this clip only, not the run
+        return None
+    return frames or None
+
+
+def media_jpeg(path):
+    """(JPEG or list of frame JPEGs, prompt) for a photo or a video; (None, prompt) when it can't be read."""
+    import vlm_trash
+    if os.path.splitext(path)[1].lower() in vlm_trash.VID:
+        return video_jpegs(path), VIDEO_PROMPT
+    return vlm_trash.image_jpeg(path), PROMPT
 
 
 # ---------------------------------------------------------------- writing, progress
@@ -229,9 +262,10 @@ def done_already(p, prog):
 def build_parser():
     ap = argparse.ArgumentParser(prog="media-intake captions", description=__doc__.split("\n")[0],
                                  epilog="Off by default; docs/search.md, \"Local captions\".")
-    ap.add_argument("files", nargs="*", help="library photos to caption")
-    ap.add_argument("--all", action="store_true", help="every library photo (resumable; skips captioned ones)")
-    ap.add_argument("--redo", action="store_true", help="caption photos this model already captioned")
+    ap.add_argument("files", nargs="*", help="library photos and videos to caption")
+    ap.add_argument("--all", action="store_true",
+                    help="every library photo and video (resumable; skips captioned ones)")
+    ap.add_argument("--redo", action="store_true", help="caption files this model already captioned")
     ap.add_argument("--host", default="http://127.0.0.1:11434", help="the local Ollama (127.0.0.1 only)")
     ap.add_argument("--inhibit", action="store_true", help="hold a sleep/idle inhibitor while running")
     ap.add_argument("--dry-run", action="store_true", help="count what would be captioned, send nothing")
@@ -250,7 +284,8 @@ def main(argv=None):
                                       "--why=media-intake overnight captions", sys.executable, "-I",
                                       os.path.abspath(__file__), *args])
     if a.all == bool(a.files):
-        print("captions: name library photos, or --all for every one (off by default: nothing runs it for you)",
+        print("captions: name library photos or videos, or --all for every one (off by default: nothing runs "
+              "it for you)",
               file=sys.stderr)
         return 2
     import label, meter, vlm_trash
@@ -260,7 +295,7 @@ def main(argv=None):
         print(f"captions: {e}", file=sys.stderr)
         return 2
     state = label.STATE
-    img = vlm_trash.IMG
+    media = vlm_trash.IMG | vlm_trash.VID
     counts = collections.Counter()
     if a.files:
         files = [os.path.abspath(f) for f in a.files]
@@ -270,13 +305,13 @@ def main(argv=None):
             print(f"captions: refusing {len(bad)} files (not library files, or quarantined/flagged/staging); "
                   "nothing sent", file=sys.stderr)
             return 3
-        counts["not-photo"] = sum(os.path.splitext(f)[1].lower() not in img for f in files)
+        counts["not-media"] = sum(os.path.splitext(f)[1].lower() not in media for f in files)
     else:
         files = vlm_trash.media_files()
         bad = set(label.refused(files, state))
         counts["refused"] = len(bad)
         files = [f for f in files if f not in bad and vlm_trash.under_roots(f)]
-    files = [f for f in files if os.path.splitext(f)[1].lower() in img]  # photos only
+    files = [f for f in files if os.path.splitext(f)[1].lower() in media]  # photos and videos
     unwritable = {f for f in files if not vlm_trash.sidecar_writable(f)}
     counts["unwritable"] = len(unwritable)
     files = [f for f in files if f not in unwritable]
@@ -301,7 +336,7 @@ def main(argv=None):
 
     t0, pending = time.monotonic(), []
     m = meter.Meter("captions", len(todo))
-    m.say(f"captions: {len(todo):,} photos to caption")
+    m.say(f"captions: {len(todo):,} files to caption")
 
     def flush():
         nonlocal prog
@@ -313,8 +348,8 @@ def main(argv=None):
 
     try:
         for i, p in enumerate(todo, 1):
-            j = vlm_trash.image_jpeg(p)
-            cap = None if j is None else ask(host, j)
+            j, prompt = media_jpeg(p)
+            cap = None if j is None else ask(host, j, prompt)
             if j is None:
                 counts["undecodable"] += 1
             elif cap is None:

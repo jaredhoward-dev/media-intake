@@ -64,8 +64,8 @@ backup drive, quarantine, review folder, Keep, Trash, Erase, ...).
   path, size, mtime and model digest, never a caption); erase, forget, trash
   and sweep-erased drop their files' entries from all three, and
   `verify-gone` counts any left. A caption, if you run `captions`, is a
-  one-sentence description of the photo from the local model on
-  `127.0.0.1`, kept only in the photo's sidecar (`XMP-mediaintake:Caption`)
+  one-sentence description of the photo or video from the local model on
+  `127.0.0.1`, kept only in the file's sidecar (`XMP-mediaintake:Caption`)
   and removed with it ([docs/search.md](docs/search.md)). `ocr-text.db` (`0600`) holds the
   text read from photos flagged for nothing, for `search --text`; erase, forget,
   trash and sweep-erased drop their rows, and `verify-gone` checks them
@@ -187,7 +187,7 @@ media-intake offload phone-1 --phone <phone folder>   # after a backup: free the
 | `migrate-tags` | One-shot: rewrite the legacy `Review\|not-trash` tag as `Owner\|not-trash` |
 | `index`, `search`, `similar` | Local semantic search (SigLIP); `search --text` and `index --text` find the words written in photos (Tesseract, no model) |
 | `vlm-trash` | Local vision-model second opinion on Suggested junk |
-| `captions` | Off by default: a short description of each photo from the same local vision model, kept in its sidecar (this tool's own XMP field) and found by `search --text` (`--all` overnight, resumable; [docs/search.md](docs/search.md)) |
+| `captions` | Off by default: a short description of each photo or video (a few sampled frames) from the same local vision model, kept in its sidecar (this tool's own XMP field) and found by `search --text` (`--all` overnight, resumable; [docs/search.md](docs/search.md)) |
 | `people` | Recognise people in photos, offline: you name them, it suggests and tags `People\|<Name>` once you confirm (off until `setup.sh --recognition`; [docs/recognition.md](docs/recognition.md)) |
 | `pets` | The same for your own pets (cats and dogs by default), tagged `Pets\|<Name>` (off until `setup.sh --recognition`) |
 | `calibrate` | Report precision and recall of each label's threshold against your own marks; changes nothing |
