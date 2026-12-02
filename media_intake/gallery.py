@@ -4868,7 +4868,7 @@ async function renderNames(keep,after,single,aname){const P=$("#plugin"),g=++rge
 // ---------------------------------------------------------------- filter state
 function setF(k,v){if(v)F[k]=v;else delete F[k];simId=null;if(plugView()){setView("lib");return}syncUI();reset()}
 function clearAll(){F={aimin:F.aimin||"0.7"};$("#q").value="";simId=null;syncUI();reset()}
-function navActive(){if(view!=="lib")return view;const a=activeKeys();if(a.length===1&&!$("#q").value.trim()&&simId===null){if(F.event)return "ev";if(F.album)return "al";if(F.myplace)return "pl";if(F.who)return "who";if(F.added)return "recent";if(F.review==="favorite")return "fav";if(F.review==="child-in-shot")return "child";if(F.review==="untagged")return "untagged";if(F.dates)return "dates";if(F.day)return "day"}return "lib"}
+function navActive(){if(view!=="lib")return view;if(F.space)return "space";if(F.bbox)return "map";const a=activeKeys();if(a.length===1&&!$("#q").value.trim()&&simId===null){if(F.event)return "ev";if(F.album)return "al";if(F.myplace)return "pl";if(F.who)return "who";if(F.added)return "recent";if(F.review==="favorite")return "fav";if(F.review==="child-in-shot")return "child";if(F.review==="untagged")return "untagged";if(F.dates)return "dates";if(F.day)return "day"}return "lib"}
 function syncUI(){$$("button[data-k]").forEach(b=>b.setAttribute("aria-pressed",String((F[b.dataset.k]||"")===b.dataset.val)));
  $$(".fs").forEach(s=>{const k=SECKEY[s.dataset.s]||s.dataset.s;s.querySelector(".fs-v").textContent=F[k]?chipVal(k):""});
  const n=activeKeys().length;$("#clear").hidden=!n;$("#clear").textContent=`Clear filters (${n})`;$("#rbadge").hidden=!n;$("#rbadge").textContent=n;
@@ -4916,14 +4916,16 @@ function listState(kind,head,o){o=o||{};const d=el("div","state"+(kind==="error"
  if(o.act){const b=el("button","btn",o.act.label);b.type="button";b.onclick=o.act.fn;d.append(b)}$("#list").replaceChildren(d);return d}
 function loadingState(){const d=listState("loading"),p=el("p"),sp=el("span","spin");sp.setAttribute("aria-hidden","true");p.append(sp,"Loading your library…");d.append(p);
  $("#main").setAttribute("aria-busy","true")}
-const QUICK=["fav","recent","child","untagged","dates","day","ev","al","pl","who"];
+// views that are a filter on the grid: leaving one (another sidebar entry) clears it. Free up space's and the Map's lists
+// (space=, bbox=) are theirs even narrowed by a search or a filter
+const QUICK=["fav","recent","child","untagged","dates","day","ev","al","pl","who","space","map"];
 function emptyState(note){const q=$("#q").value.trim(),nf=activeKeys().length,na=navActive();
  if(simId!==null)return listState("none",note||"No photos look like this one.",{act:{label:"Back to the "+TITLES.lib.toLowerCase(),fn:()=>{simId=null;syncUI();reset()}}});
  if(facets&&facets.total===0)return listState("none","Your library is empty.",{lines:["To add photos and videos, run these in a terminal, with the folder they are in:"],
   cmd:"media-intake stage <folder> --kind folder --batch first\nmedia-intake plan first\nmedia-intake scan first\nmedia-intake apply first",
   after:["Then reload this page. Getting started (docs/getting-started.md) explains each step."]});
  if(view==="lib"&&na==="dates")return listState("none","No dates to check right now.",{lines:[facets&&facets.dates_checked?"The last check found nothing more to look at. To check the library again, run this in a terminal, then reload this page:":"To look for photos and videos with a wrong date, run this in a terminal, then reload this page:"],cmd:"media-intake check-dates",act:{label:"Show the whole "+TITLES.lib.toLowerCase(),fn:clearAll}});
- if(view==="lib"&&QUICK.includes(na))return listState("none","Nothing in "+(na==="ev"?evLabel(F.event):na==="al"?F.album:na==="pl"?plName(F.myplace):na==="who"?whoName(F.who):TITLES[na])+" right now.",{act:{label:"Show the whole "+TITLES.lib.toLowerCase(),fn:clearAll}});
+ if(view==="lib"&&QUICK.includes(na)&&!((na==="space"||na==="map")&&(q||nf>1)))return listState("none","Nothing in "+(na==="ev"?evLabel(F.event):na==="al"?F.album:na==="pl"?plName(F.myplace):na==="who"?whoName(F.who):TITLES[na])+" right now.",{act:{label:"Show the whole "+TITLES.lib.toLowerCase(),fn:clearAll}});
  if(q||nf)return listState("none","Nothing matches "+(q&&nf?"this search and these filters":q?"this search":"these filters")+".",
   {act:{label:q&&nf?"Clear search and filters":q?"Clear search":"Clear filters",fn:clearAll}});
  if(view==="sug")return listState("none","No "+WORDS.view.sug.toLowerCase()+" right now.",{lines:["When the tools flag a photo as possible junk, it shows up here for you to mark Keep or Trash."]});
@@ -4970,9 +4972,10 @@ function toggleStack(n){const it=items[n];if(!it||it.b==null)return;const b=it.b
  const ct=c>=0?$("#t"+items[c].id):null;if(ct){ct.classList.toggle("stack",!openB[b]);const x=ct.querySelector(".x");if(x)x.textContent=stackLabel(items[c]);const bx=ct.querySelector(".bx");if(bx)paintBx(bx,items[c]);ct.focus({preventScroll:false})}
  if(dropped)toast(`Stack closed: ${dropped} hidden shot${dropped>1?"s":""} unselected (actions act on the cover only).`);paintSel()}
 function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.dataset.n=n;t.dataset.item=it.n;t.tabIndex=it.id===roveId?0:-1;t.title=it.n+(it.dr?"\n"+it.dr:"");
- /* the photo (or its placeholder) is a tap target of its own, so a tap at the tile's centre opens it on a phone: a
-    browser moves a finger's tap that lands on no target of its own onto the nearest one (touch adjustment), which on
-    a small tile was the checkbox in the corner. The click still bubbles to the tile, which opens the large view. */
+ /* a tap at the tile's centre opens it on a phone: what is tested for that is the phone layout's 96 px minimum tile
+    (its corner targets leave the centre clear). This no-op listener on the photo (or its placeholder) is kept as a
+    hedge: it makes the photo a click target of its own, which may keep a browser's touch adjustment from moving a
+    centre tap onto the corner checkbox; that effect is not verified on a device. The click bubbles to the tile. */
  const tapOwn=()=>{},im=el("img");im.loading="lazy";im.decoding="async";im.alt=it.n;im.src="/t/"+it.id;im.addEventListener("click",tapOwn);
  im.onerror=()=>{const ph=el("div","ph",(it.m==="video"?"video: ":"")+it.n);ph.addEventListener("click",tapOwn);im.replaceWith(ph)};t.append(im);
  // the checkbox in a larger hit area (a tap beside the 22 px box still ticks it); none in Suggested junk, whose Keep / Trash marks are the only choice there
@@ -5626,8 +5629,8 @@ function setView(v){view=v;simId=null;sugFocus=v==="sug";document.body.dataset.v
   pv.render(P,{el,api:(p,b)=>api("/plugin/"+id+"/"+p,b),media:p=>"/plugin/"+id+"/media/"+p})}
  else{syncUI();reset()}}
 $$(".nv[data-v]").forEach(b=>b.onclick=()=>{const v=b.dataset.v;
- if(v==="lib"){if(QUICK.includes(navActive()))F={aimin:F.aimin};setView("lib")}
- else if(v==="sug"||v.startsWith("p-")||v==="names"||v==="space"||v==="map"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};setView(v)}
+ if(v==="lib"){if(QUICK.includes(navActive())||F.space||F.bbox)F={aimin:F.aimin};setView("lib")}
+ else if(v==="sug"||v.startsWith("p-")||v==="names"||v==="space"||v==="map"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};delete F.space;delete F.bbox;setView(v)}
  else{F={aimin:F.aimin};if(v==="recent")F.added=String((facets&&facets.recent_days)||30);if(v==="child")F.review="child-in-shot";if(v==="untagged")F.review="untagged";if(v==="fav")F.review="favorite";if(v==="dates")F.dates="all";if(v==="day")F.day="today";$("#q").value="";setView("lib")}
  if(mqPhone.matches&&drawer){drawer=false;layout()}});
 $("#qtext").onchange=()=>{if($("#q").value.trim()&&simId===null){syncUI();reset()}};
