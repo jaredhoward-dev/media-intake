@@ -197,6 +197,9 @@ class IntakeOutput(unittest.TestCase):
         pattern(3, (64, 64)).save(os.path.join(self.phone, "DCIM/Camera/20261020_130000.png"))  # junk: review
         out = self.flow(batch, MEDIA_INTAKE_NEXT_HINT="1")
         self.assertIn("apply: 12 files filed, 1 set aside for review", out["apply"])
+        self.assertIn(f"decide on what was set aside (Keep, Erase or Trash): media-intake review {batch}",
+                      out["apply"])
+        self.assertFalse([ln for ln in out["apply"] if "xdg-open" in ln], "the review page, not a folder")
         self.assertEqual(out["apply"][-1], f"next: media-intake review {batch}")
 
     def test_no_next_line_on_failure(self):
