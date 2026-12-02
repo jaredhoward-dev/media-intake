@@ -3210,6 +3210,9 @@ class Handler(R.Handler):
                 self.json(200, app.matching(f))
             except ValueError as e:
                 self.json(400, {"error": str(e)})
+        elif path == "/api/backup":  # the sidebar's Backup: read-only, from the records (docs/backup.md)
+            import backup_health
+            self.json(200, backup_health.summary())
         elif path == "/api/job":
             try:
                 since = max(0, int(f.get("since") or 0))
@@ -3665,6 +3668,7 @@ kbd{font:600 11px/1 ui-monospace,monospace;border:1px solid currentColor;border-
 #filters{padding:6px 0 16px}
 /* the foot: page help, not a view; pushed to the bottom when the sidebar is short */
 .sb-foot{margin-top:auto;padding:8px 10px;border-top:1px solid var(--line)}
+#bkh summary{list-style:none;cursor:pointer}#bkh summary::-webkit-details-marker{display:none}#bkhb{padding:0 8px 6px;overflow-wrap:anywhere}#bkhb code{display:block;margin:4px 0;font-size:11px;user-select:all}.collapsed #bkhb{display:none}
 /* the drag handle on the sidebar's right edge (desktop, expanded only) */
 #sbresize{position:fixed;top:0;bottom:0;left:calc(var(--sbw) - 4px);width:8px;z-index:16;cursor:col-resize;touch-action:none;background:none}
 #sbresize::after{content:"";position:absolute;top:0;bottom:0;left:3px;width:2px;background:transparent;transition:background .1s}
@@ -4098,6 +4102,7 @@ dl.dt dd{margin:0;word-break:break-word}
   <div id="fsecs"></div>
  </div>
  <div class="sb-foot">
+  <details id="bkh"><summary class="nv" title="Backup health"><svg class="ic"><use href="#i-share"/></svg><span class="lbl">Backup</span><span class="ct" id="c-bkh"></span></summary><div id="bkhb" class="hint" aria-live="polite"></div></details>
   <button type="button" class="nv" id="bkeys" title="Keyboard shortcuts (?)" aria-keyshortcuts="?" aria-haspopup="dialog"><svg class="ic"><use href="#i-keys"/></svg><span class="lbl">Keyboard shortcuts</span><span class="ct"><kbd>?</kbd></span></button>
  </div>
 </aside>
@@ -4867,6 +4872,19 @@ function placeToast(){const b=$("#actionbar");let y=24;if(vi<0&&!b.hidden){const
  $("#toast").style.bottom=y+"px"}
 new ResizeObserver(placeToast).observe($("#actionbar"));addEventListener("resize",placeToast);
 addEventListener("scroll",()=>{if(isOn("#toast"))placeToast()},{passive:true});
+// Backup (the sidebar foot; /api/backup, backup_health.py): read when opened, from the laptop's backup records only
+async function loadBackup(){const b=$("#bkhb"),p=n=>(n||0).toLocaleString();b.textContent="Reading the backup records…";let j;
+ try{j=await api("/api/backup")}catch(e){b.textContent="Could not read the backup records.";return}
+ const cmd=(c,why)=>{const r=el("div");const k=el("code",null,c);const y=el("button","link","Copy");y.type="button";y.title="Copy the command";
+  y.onclick=()=>navigator.clipboard.writeText(c).then(()=>toast("Copied: "+c),()=>toast("Select the command and copy it"));r.append(el("div",null,why),k,y);return r};
+ b.replaceChildren();if(!j.drives.length)b.append(el("div",null,"No backup has run yet ("+p(j.library)+" library files)."),cmd(j.command,"Plug in a drive and run:"));
+ j.drives.forEach(d=>{const w=d.age_days<1?"today":d.age_days<2?"yesterday":d.age_days+" days ago";
+  b.append(el("div",null,(d.label||"Drive "+d.id)+": last backup "+w+" ("+d.ran.replace("T"," ").replace("Z"," UTC")+(d.ran_exact?"":", from the record's file time")+"). "
+   +(d.todo?p(d.todo)+" of "+p(j.library)+" library files not on it yet"+(d.changed?" ("+p(d.changed)+" changed since)":"")+".":"Every library file is on it.")),
+   cmd(d.command,d.todo?"To copy them, plug it in and run:":"To check it, plug it in and run:"))});
+ j.unreadable.forEach(u=>b.append(el("div",null,"Can't read the backup record "+u.record+" ("+u.why+"); the next backup to that drive starts it afresh.")));
+ $("#c-bkh").textContent=j.last?(j.last.todo?p(j.last.todo):""):"none"}
+$("#bkh").addEventListener("toggle",e=>{if(e.target.open)loadBackup()});
 function hideToast(now){const t=$("#toast");if(now!==true&&t.matches(":hover,:focus-within")){tt=setTimeout(hideToast,1500);return}
  t.classList.remove("on");undoTok=null;const b=$("#tundo");if(b)b.remove()}
 // act: {label, fn}, a button before Dismiss (e.g. "Show progress" when a Trash, Erase or Share is running)

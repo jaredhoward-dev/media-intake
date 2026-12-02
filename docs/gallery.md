@@ -54,7 +54,7 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   the search box (a one-line hint when semantic search is off, the
   full reason under "why"), then the filters as collapsible sections with
   counts (open / closed remembered per section) and "Clear filters (N)",
-  and at its foot **Keyboard shortcuts**, the `?` list below (left out on a
+  and at its foot **Backup** (below, "Backup") and **Keyboard shortcuts**, the `?` list below (left out on a
   touch screen with no keyboard). A rule above each heading (Quick views,
   Events) and a heavier one above the search box set the views apart from
   search and filters.
@@ -1098,6 +1098,22 @@ lists every one) and `--json` prints one object for scripts. Paths under your
 home folder show as `~/...`. Acting on it is up to you: the gallery's
 Suggested junk view, `trash FILE... --yes`, `purge-review`, `prune-cache`.
 Links from the report into the gallery are not done yet (ROADMAP).
+
+### Backup
+
+**Backup** at the sidebar's foot (above Keyboard shortcuts) opens a small
+panel, read when you open it (`GET /api/backup`, `media_intake/backup_health.py`):
+per drive `backup` has copied to, newest first, when it last ran, the drive's
+mount name, and how many library files are not on it yet (new since, plus
+"changed since": files whose size or time differs from the copy's record),
+each with its exact `media-intake backup <mount>` command and a Copy button.
+With no backup yet it says so and gives the command with a
+`/run/media/$USER/<label>` placeholder. A record it can't read is named with
+why, and the rest still shows. The count beside **Backup** is the last
+drive's "not on it yet". It is read-only: it reads the records on the laptop
+and lists the library, never writes, mounts or probes a drive, so it can't see
+a copy that went bad on the drive (`backup --verify` does). Details:
+[backup.md](backup.md), "Backup health".
 
 ## Video proxies (HEVC in the browser)
 
