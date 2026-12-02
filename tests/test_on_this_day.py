@@ -120,19 +120,21 @@ class GalleryViewTest(unittest.TestCase):
             f.write(f"erased sha256:{digest} size:{os.path.getsize(gone)}\n")
         now = datetime.date.today()
         past = now.year - (4 if (now.month, now.day) == (2, 29) else 1)
-        self.photo(f"IMG_{past}{now:%m%d}_120000.jpg", (10, 120, 10))  # on today's date last year (local time)
+        mine = f"IMG_{past}{now:%m%d}_120000.jpg"
+        self.photo(mine, (10, 120, 10))  # on today's date last year (local time)
 
         s = G.Server(self.env)
         self.servers.append(s)
         out = s.get("/api/list?day=2026-12-02&limit=500")
+        out["items"] = [i for i in out["items"] if i["n"] != mine]  # it is there too when the test runs on Dec 2
         self.assertEqual([(i["n"], i["d"][:10]) for i in out["items"]],
                          [("IMG_20251202_101500.jpg", "2025-12-02"), ("IMG_20210704_120000.jpg", "2021-12-02"),
                           ("IMG_20191202_080000.jpg", "2019-12-02")])
-        self.assertEqual(out["total"], 3)
+        self.assertEqual(out["total"], 3 + (mine[4:12] == "20251202"))
         self.assertFalse(out["ranked"])  # time order: bursts stack, the page heads each year
         self.assertEqual(s.get("/api/list?day=bad")["total"], 0)
         names = [i["n"] for i in s.get("/api/list?day=today&limit=500")["items"]]
-        self.assertIn(f"IMG_{past}{now:%m%d}_120000.jpg", names)
+        self.assertIn(mine, names)
         self.assertNotIn("IMG_20231202_120000.jpg", [i["n"] for i in s.get("/api/list?limit=500")["items"]])
         self.assertEqual(s.get("/api/facets")["counts"]["day"], len(names))
 
