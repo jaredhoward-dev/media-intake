@@ -540,7 +540,14 @@ the gallery reads that store and never creates one. Words:
   with the number of library items whose sidecar has its tag
   (`People|<Name>` or `Pets|<Name>`). A click shows those items, by the tag
   (`who=People|<Name>` on `/api/list`), with the name as the title. A
-  suggestion never counts or shows there. Beside each name a pencil (shown on
+  suggestion never counts or shows there. Spellings of one name that differ
+  only in case, width, spacing or a dash ("Rex" and "rex" in an older store)
+  are one entry, shown as in **Named** below (the spelling most of its
+  clusters carry; on a tie, the capitalised one), with their files (a file
+  with both tags once), clusters and suggestions together and "also written
+  rex" in its tooltip (`alias` in `/api/facets`' `rec` kind); its click shows
+  the files of every spelling (`who=` matches the tag by the same key), and
+  its name menu adds **Merge rex into Rex…**. Beside each name a pencil (shown on
   hover or focus, always on a touch screen or phone, 44 px there) opens the
   **name menu** (below). Until a name or a pencil is first used (or **Got
   it**), a one-line hint under the heading says "Click a name to see its
