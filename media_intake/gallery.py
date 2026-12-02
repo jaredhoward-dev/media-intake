@@ -4245,8 +4245,12 @@ dl.dt dd{margin:0;word-break:break-word}
  #ball{padding:0 9px}
  #chips,#evbar,#whobar,#albar,#junkbar{padding:10px 12px 0}#note,#helpb{padding:0 12px}
  main{padding:4px 12px 40px}
- /* a tile at least 96 px wide: its corner taps (44 px each) leave the centre clear, so a tap there opens it */
- .grid{gap:4px;grid-template-columns:repeat(auto-fill,minmax(max(var(--tile),96px),1fr))}
+ /* a tile at least 106 px wide: its corner taps (44 px each, the checkbox top left, the star bottom right) stay 8 px clear of its centre, so a tap there opens it (2 x (44 + 8) = 104, and a pixel either side) */
+ .grid{gap:4px;grid-template-columns:repeat(auto-fill,minmax(max(var(--tile),106px),1fr))}
+ /* the burst stack's compact ×N button on every phone tile, as on any tile under 150 px (the container query above): a phone tile can be wider now, and its 44 px tap is the button, not the badge */
+ .tile .bx{display:flex}.tile .bx~.badge,.tile .bx~.x{display:none}.tile .badge{font-size:0;padding:2px 7px}
+ .tile .badge::before{content:"×" attr(data-count);font-size:12px}.tile .badge[data-pos]::before{content:attr(data-pos) "/" attr(data-count)}
+ .tile .bx.open{background:var(--panel);color:var(--fg);border:1px solid var(--acc)}
  [data-view=sug] .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}  /* Suggested junk: two columns */
  #actionbar{margin:0 4px;bottom:8px;padding:8px 4px;gap:6px}
  #actionbar .btn{padding:0 9px}
@@ -4271,6 +4275,7 @@ dl.dt dd{margin:0;word-break:break-word}
  .tile .star{width:44px;height:44px;right:44px;bottom:0}
  .tile .tshare{width:44px;height:44px;right:0;bottom:0}
  .tile:has(.star) .flag{bottom:50px;max-width:calc(100% - 12px);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}  /* a phone tile is too narrow beside two 44 px taps: above them, at most two lines so it stays inside the tile (the whole text is its title and in the large view) */
+ .tile .flag{pointer-events:none}  /* a label, not a control: on a phone a tap on it goes to the photo beneath, which opens it (its full text is in the large view) */
  .tile .bx{top:8px;right:8px}
  .tile .bx::after{content:"";position:absolute;inset:-8px}
  .link::after{content:"";position:absolute;inset:-11px -8px}
@@ -4987,7 +4992,7 @@ function toggleStack(n){const it=items[n];if(!it||it.b==null)return;const b=it.b
  const ct=c>=0?$("#t"+items[c].id):null;if(ct){ct.classList.toggle("stack",!openB[b]);const x=ct.querySelector(".x");if(x)x.textContent=stackLabel(items[c]);const bx=ct.querySelector(".bx");if(bx)paintBx(bx,items[c]);ct.focus({preventScroll:false})}
  if(dropped)toast(`Stack closed: ${dropped} hidden shot${dropped>1?"s":""} unselected (actions act on the cover only).`);paintSel()}
 function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.dataset.n=n;t.dataset.item=it.n;t.tabIndex=it.id===roveId?0:-1;t.title=it.n+(it.dr?"\n"+it.dr:"");
- /* a tap at the tile's centre opens it on a phone: what is tested for that is the phone layout's 96 px minimum tile
+ /* a tap at the tile's centre opens it on a phone: what is tested for that is the phone layout's 106 px minimum tile
     (its corner targets leave the centre clear). This no-op listener on the photo (or its placeholder) is kept as a
     hedge: it makes the photo a click target of its own, which may keep a browser's touch adjustment from moving a
     centre tap onto the corner checkbox; that effect is not verified on a device. The click bubbles to the tile. */

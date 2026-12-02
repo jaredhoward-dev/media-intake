@@ -4,7 +4,7 @@ checkboxes, two columns in Suggested junk.
 
   .venv-browser/bin/python -I -m unittest discover -s tests/browser -t tests -p test_browser_gallery_phone.py
 
-On a 390 px phone with touch (and a 360 px one at the smallest thumbnail size): every tile is at least 96 px
+On a 390 px phone with touch (and a 360 px one at the smallest thumbnail size): every tile is at least 106 px
 wide, so its corner taps (the checkbox, the star and Share, ×N; 44 px each) leave its centre clear; a tap at
 the centre lands on the photo and opens the large view without ticking the tile, and the checkbox's corner
 still ticks it without opening anything. The month heading: at rest it ends above the first row's checkboxes,
@@ -27,7 +27,7 @@ PHONE = dict(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=T
 SMALL_PHONE = dict(viewport={"width": 360, "height": 740}, is_mobile=True, has_touch=True)
 JUNK = ("junk-a.jpg", "junk-b.jpg")
 FILLERS = 30
-MIN_TILE = 96
+MIN_TILE = 106
 
 # What lies at the tile's centre and 8 px from it each way: the selector of anything there that is a control of
 # its own (the checkbox's hit area, a button) or not inside the tile; [] when every point is on the photo.
@@ -142,7 +142,7 @@ class GalleryPhoneBrowserTest(B.BrowserCase):
         # scrolled: a row of the month passes beneath the stuck heading, which stays on top of its checkboxes
         hh = page.evaluate("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hh'))")
         hb = h.bounding_box()
-        row = page.locator("[data-item]:visible").nth(9)  # the fourth row at three columns, the fifth at two
+        row = page.locator("[data-item]:visible").nth(9)  # the fifth row at two columns
         top = page.evaluate("t => t.getBoundingClientRect().top + scrollY", row.element_handle())
         mid = hh + hb["height"] / 2
         page.evaluate("y => scrollTo(0, y)", top - mid + 10)
