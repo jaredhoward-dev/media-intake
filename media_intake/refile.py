@@ -445,26 +445,29 @@ def cmd_refile(a):
         sys.exit(1)
 
 
-def cmd_undo(a, state):
+def cmd_undo(a, state, kind="refile", after=None):
+    """refile --undo, and promote --undo (kind "promote": its runs share this log, so a file's whole move history
+    is one, but each command undoes only its own). after(done) runs once files went back."""
     log = load_log(state)
-    live = [r for r in log["refiles"] if not r.get("undone")]
+    mine = [r for r in log["refiles"] if isinstance(r, dict) and r.get("kind", "refile") == kind]
+    live = [r for r in mine if not r.get("undone")]
     if a.undo in ("", "last"):
         if not live:
-            sys.exit("refile: nothing to undo")
+            sys.exit(f"{kind}: nothing to undo")
         rec = live[-1]
     else:
-        rec = next((r for r in log["refiles"] if r.get("id") == a.undo), None)
+        rec = next((r for r in mine if r.get("id") == a.undo), None)
         if rec is None:
-            sys.exit(f"refile: no refile {a.undo!r} (refile --undo with no id undoes the last one)")
+            sys.exit(f"{kind}: no {kind} {a.undo!r} ({kind} --undo with no id undoes the last one)")
         if rec.get("undone"):
-            sys.exit(f"refile: refile {a.undo} was undone already")
+            sys.exit(f"{kind}: {kind} {a.undo} was undone already")
     bad = []
     for mv in rec["moves"]:
         if not os.path.isfile(mv["to"]):
             bad.append(f"{intake.shown_path(mv['to'])}: no longer there")
         elif os.path.lexists(mv["from"]) or os.path.lexists(intake.sidecar(mv["from"])):
             bad.append(f"{intake.shown_path(mv['from'])}: something is there now")
-    print(f"refile --undo {rec['id']} ({rec['at']}, {intake.plural(len(rec['moves']), 'file')}):")
+    print(f"{kind} --undo {rec['id']} ({rec['at']}, {intake.plural(len(rec['moves']), 'file')}):")
     for mv in rec["moves"]:
         print(f"  {intake.shown_path(mv['to'])} -> {intake.shown_path(mv['from'])}")
     if bad:
@@ -480,6 +483,8 @@ def cmd_undo(a, state):
     datecheck.save_private(log_path(state), log)
     print(f"put back {intake.plural(len(done), 'file')}; records rekeyed:")
     _print_records(recs)
+    if after and done:
+        after(done)
     for src, why in failed.items():
         print(f"  not moved {intake.shown_path(src)}: {why}")
     if failed:

@@ -3549,6 +3549,11 @@ def cmd_refile(a):
     refile.cmd_refile(a)
 
 
+def cmd_promote(a):
+    import promote  # docs/intake.md, "Promoting files into a project folder"
+    promote.cmd_promote(a)
+
+
 def cmd_mark_used(a):
     need_exiftool()
     if not POST_SLUG.match(a.post):
@@ -4001,6 +4006,21 @@ def build_parser(prog=None):
                    "the last one)")
     s.add_argument("--yes", action="store_true", help="move the files (without it, a dry run)")
 
+    s = cmd("promote", "move library files into a project folder; a dry run until --yes",
+            "Move library files, each with its .xmp sidecar, into a project folder from the config, and\n"
+            "update every record of their paths, as refile does. Never replaces a file; each run is\n"
+            "recorded, so --undo puts it back. Plugins hear of it (after_promote; docs/plugins.md).",
+            "renames library files and their sidecars (same filesystem only), the records that name them in "
+            "the state folder, and refiles.json; the photos and videos themselves are never written.",
+            "no file; a folder a move leaves empty is removed.")
+    s.add_argument("files", nargs="*", metavar="FILE", help=h_files)
+    s.add_argument("--to", metavar="PROJECT", help="the project's key in the config ([projects.PROJECT])")
+    s.add_argument("--into", metavar="SUBFOLDER", help="a folder inside the project folder (default: what a "
+                   "plugin's promote_target says, else the project folder itself)")
+    s.add_argument("--undo", nargs="?", const="last", metavar="ID", help="put back one earlier promote (default: "
+                   "the last one)")
+    s.add_argument("--yes", action="store_true", help="move the files (without it, a dry run)")
+
     s = cmd("mark-used", "record that library files were used in a post (a Used|<post> tag)",
             "Tag library files as used in a post, so find --unused-since and --never-used can skip them.",
             "the files' sidecars.",
@@ -4030,7 +4050,7 @@ def build_parser(prog=None):
 LOCKED = {"stage", "plan", "scan", "apply", "release", "erase", "forget", "to-records", "sweep-erased", "offload",
           "purge-review",
           "trash", "not-trash", "suggest-trash", "tag", "tag-files", "mark-used", "migrate-tags", "fix-dates",
-          "refile"}
+          "refile", "promote"}
 # check-dates writes only its own report in the state folder, so a long run never blocks the gallery's edits.
 READ_ONLY = {"quarantine", "verify-gone", "wipe-free", "share-copy", "social-copy", "find", "check-dates"}
 

@@ -195,6 +195,7 @@ media-intake check-dates [PATHS...] [--json] [--quick]   # wrong-looking dates; 
 media-intake fix-dates FILE... --set W|--shift ±N|--suggested|--from-neighbours|--like GOOD [--reason T] [--yes]
 media-intake fix-dates --undo [ID] [--yes]    # sidecars only; a dry run without --yes (dates.md)
 media-intake refile [--undo [ID]] [--yes]     # fixed files to their date's folder, with sidecars; a dry run without --yes (dates.md)
+media-intake promote FILE... --to PROJECT [--into SUB] [--yes] | --undo [ID] [--yes]   # library files into a project folder
 media-intake gallery [--drive DRIVE] [--share-out DIR]
 media-intake proxies [--dry-run] [--inhibit] [--retry-failed]  # the gallery's HEVC video proxies ahead of time (gallery.md)
 media-intake prune-cache [--dry-run]          # gallery thumbnails and proxies nothing shows any more
@@ -430,6 +431,46 @@ has the same rule: a copy there would be taken for a library file, and could
 replace an original of the same name), when a copy would land on its own
 source, when two files share a name (the second copy would replace the
 first), or when a file is missing. Sidecars never go with a copy.
+
+### Promoting files into a project folder
+
+```sh
+media-intake promote FILE... --to club --into 2026-05-01-race   # a dry run: each old and new place
+media-intake promote FILE... --to club --into 2026-05-01-race --yes
+media-intake promote --undo --yes                                # put the last promote back (or --undo ID)
+```
+
+`media_intake/promote.py`; tests: `tests/test_promote.py`.
+
+- **Where**: `--to` names a project's key in the config (`[projects.club]`,
+  [configuration.md](configuration.md#projects-and-events)); any other name is
+  refused and nothing moves. Each file goes to `<project folder>/<SUB>/<name>`:
+  `SUB` is `--into`, else the first plugin `promote_target` answer
+  ([plugins.md](plugins.md)), else none (the project folder itself). `SUB` is
+  relative and stays inside the project folder (`..` or an absolute path is
+  refused).
+- **What moves**: the files named, from the library, videos or another
+  project folder. A symlink, a folder, a sidecar (it moves with its file), a
+  file outside those folders, one already where it would go, and one scan
+  flagged, quarantined or staged are refused and listed. It reads no file's
+  content.
+- **The move is refile's** ([dates.md](dates.md#re-filing-a-fixed-file-refile)):
+  a dry run until `--yes`; a rename of the file and its `.xmp` together, on
+  the same filesystem only (a project folder on another drive is refused,
+  never copied and deleted); nothing at the destination is ever replaced (a
+  taken name gets the next free `<stem>_<n>`); every record of the path is
+  rekeyed; folders the move empties are removed. The photo or video is never
+  written.
+- **Recorded and undoable**: each run goes in `refiles.json` with
+  `kind: "promote"`, so erase, forget, trash and sweep-erased drop it as they
+  do a refile. `promote --undo [ID]` (the last promote by default, a dry run
+  until `--yes`) puts the files back; `refile --undo` never takes back a
+  promote, nor `promote --undo` a refile.
+- **Tags**: the sidecar is moved, not rewritten. Run `media-intake tag-files`
+  on the new paths to give them the project's `Project|` tag.
+- **Plugins**: `after_promote(moves)` is called once after the moves (and
+  after an undo's), never on a dry run.
+- Under the library lock (`intake.LOCKED`), the dry run too.
 
 ## Dates
 

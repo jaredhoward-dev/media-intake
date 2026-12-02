@@ -27,6 +27,18 @@ importable from [plugins] paths. Every hook is optional:
                       sha256s of the content gone; paths: sorted absolute paths
                       deleted or forgotten. Through notify(): a plugin that
                       raises never stops or undoes the delete.
+  promote_target(path, project)
+                      asked by `media-intake promote` (the dry run too) when no
+                      --into is given: the subfolder of the project folder
+                      (relative, no "..") a library file goes to, or None to
+                      let the next plugin answer (none: the folder itself).
+                      project: the project's config key. A plugin that raises
+                      refuses that file.
+  after_promote(moves)
+                      called once per promote --yes or promote --undo --yes,
+                      after the moves, never on a dry run. moves: [(old, new)]
+                      absolute paths of the files moved (each sidecar moved
+                      with its file). Same failure handling as after_erase.
 
 A plugin runs with your user's rights: list only modules you wrote or read.
 """
@@ -67,6 +79,18 @@ def notify(hook, shas, paths):
     one line on stdout (the module and the error's type, never its message: erase output names no files) and
     its traceback in <state>/plugin-errors.log. Returns the number of plugins that failed."""
     shas, paths = sorted(set(shas)), sorted({os.path.abspath(p) for p in paths})
+    return _notify(hook, (shas, paths))
+
+
+def notify_moves(hook, moves):
+    """after_promote: hook([(old, new)]) on every plugin that defines it, after the moves; failures as notify()'s.
+    Returns the number of plugins that failed."""
+    moves = sorted({(os.path.abspath(o), os.path.abspath(n)) for o, n in moves})
+    return _notify(hook, (moves,))
+
+
+def _notify(hook, args):
+    """Call hook(*copies of args) on every plugin that defines it; a failure is logged and counted, never raised."""
     try:
         mods = modules()
     except SystemExit as e:  # a plugin that no longer imports: the files are gone all the same
@@ -79,7 +103,7 @@ def notify(hook, shas, paths):
         if not callable(f):
             continue
         try:
-            f(list(shas), list(paths))
+            f(*(list(x) for x in args))
         except (Exception, SystemExit) as e:  # noqa: BLE001  (any plugin bug or exit: logged, counted, never raised into the delete)
             failed += 1
             _log(hook, m.__name__, traceback.format_exc())
