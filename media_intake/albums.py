@@ -44,9 +44,11 @@ def check_name(name, what="album name"):
     would make a deeper tag), no leading "-" (an exiftool option), no invisible format characters."""
     if not isinstance(name, str):
         raise ValueError(f"the {what} is text")
-    name = " ".join(unicodedata.normalize("NFC", name).split())
-    if not name or len(name) > NAME_MAX or _BAD.search(name) or name.startswith("-") or "@@sep@@" in name \
-            or any(unicodedata.category(ch) in ("Cc", "Cf", "Co", "Cs") for ch in name):
+    name = unicodedata.normalize("NFC", name)
+    invisible = any(unicodedata.category(ch) in ("Cc", "Cf", "Co", "Cs") for ch in name)  # newline, tab, zero-width
+    name = " ".join(name.split())
+    if invisible or not name or len(name) > NAME_MAX or _BAD.search(name) or name.startswith("-") \
+            or "@@sep@@" in name:
         raise ValueError(f"an {what} is 1-{NAME_MAX} visible characters on one line, without | and not "
                          "starting with -")
     return name
