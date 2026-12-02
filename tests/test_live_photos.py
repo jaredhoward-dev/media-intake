@@ -217,6 +217,7 @@ class GalleryGuardTest(Home):
                 mock.patch.object(gallery.intake, "LIB_ROOTS", [self.lib]), \
                 mock.patch.object(gallery.intake, "STATE", self.state):
             try:
+                fake.trash_paths = lambda ids: gallery.App.trash_paths(fake, ids)  # Trash's checks, the real code
                 getattr(gallery.App, name)(fake, list(range(len(paths))), confirm)
             except ValueError as e:
                 return str(e), started
