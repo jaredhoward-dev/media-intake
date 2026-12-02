@@ -191,7 +191,11 @@ media-intake index --text      # read the words in library photos scanned before
   `unreadable`, `refused`. A photo it counts as sensitive was filed before the
   check that finds it; look at it yourself and `media-intake forget` it if it
   is private. Needs `tesseract`; a photo already kept is not read again.
-- The gallery's search box does not search the text yet (ROADMAP).
+- **In the gallery:** tick **Text in photos** under the search box. It runs
+  the same code as `search --text` (`media_intake/text_search.py`, in the
+  gallery's own process: stdlib only), so it lists the same files in the same
+  order, flagged, quarantined, erased and trashed content never among them
+  ([gallery.md](gallery.md)).
 
 ## Local captions
 
@@ -245,7 +249,8 @@ Other options: `--redo` (caption again), `--host http://127.0.0.1:PORT`,
   for each write. Sidecars are written under the library lock.
 - **Search.** `search --text` reads the captions of library files from their
   sidecars (stdlib XML, read-only) beside the text index; flagged content is
-  left out as for the text. No separate caption index exists: erase,
+  left out as for the text (trashed content too). The gallery's Text in
+  photos box searches them the same way. No separate caption index exists: erase,
   forget and trash delete a file's sidecar, and its caption with it.
 - **Resumable:** `<state>/captions-progress.json` (0600) records path,
   size+mtime and model digest (never a caption), saved with the sidecars every
@@ -446,7 +451,8 @@ and `search --text` over captions need no exiftool; the cases that write
 sidecars do. `-p test_ocr_index.py` covers the text index: what the scan keeps (a fake
 `tesseract` and a stub detector), `search --text`, `index --text`, and erase,
 trash and verify-gone; the real `tesseract` case skips when it isn't
-installed. `-p test_calibrate.py` checks `media-intake calibrate`'s precision, recall and threshold
+installed. `-p test_gallery_text_search.py` covers `text_search.find` (what both
+`search --text` and the gallery's Text in photos run) and the gallery's use of it. `-p test_calibrate.py` checks `media-intake calibrate`'s precision, recall and threshold
 sweep on fake scores ([configuration.md](configuration.md), "Calibrating label thresholds").
 
 ## Unverified

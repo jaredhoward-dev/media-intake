@@ -51,8 +51,8 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   each person and pet you named with the number of items tagged with the
   name and a pencil for its name menu, and **Name faces & pets** with "N to
   do", the clusters still to name plus the suggestions waiting, below),
-  the search box (a one-line hint when semantic search is off, the
-  full reason under "why"), then the filters as collapsible sections with
+  the search box with its **Text in photos** box under it (a one-line
+  hint when semantic search is off, the full reason under "why"), then the filters as collapsible sections with
   counts (open / closed remembered per section) and "Clear filters (N)",
   and at its foot **Backup** (below, "Backup") and **Keyboard shortcuts**, the `?` list below (left out on a
   touch screen with no keyboard). A rule above each heading (Quick views,
@@ -795,6 +795,17 @@ missing, the page says why and falls back to matching tags, file names and
 folders. **Find similar** on any item runs `semantic.py similar`. Both need
 `media-intake index` to have run ([search.md](search.md)).
 
+Tick **Text in photos** under the search box to search the words in photos
+and their local captions instead: the same code as `media-intake search
+--text` (`text_search.py`, run in the gallery's own process; no venv, no model,
+no search index), the same matches in the same order, best first under "Best
+matches first", with a "Text in photos: ..." chip and note. Content flagged,
+quarantined, erased or trashed never matches, by its text or its caption; the
+other filters still apply. It needs the text index (`media-intake scan` keeps
+it, `media-intake index --text` fills in older photos) or captions
+(`media-intake captions`); an unreadable text index says so in the note
+instead of showing nothing. Unticked, the same words are a semantic search again.
+
 ## Actions (one item, or a selection)
 
 Tick the box on a tile (shift-click a second box selects the range between,
@@ -1384,6 +1395,13 @@ gallery fix undone by `fix-dates --undo`, and no report yet. `tests/browser/test
 runs the same in Chromium: the sidebar entry, the groups and flags, Fix date only in this view, the
 suggestion and a typed date (a bad one refused in the dialog), Undo, a file name holding HTML shown as text,
 and at phone width no sideways scroll in the view or the dialog.
+
+`tests/test_gallery_text_search.py`: Text in photos (`App.text_hits`, in a child Python, no server) lists
+search --text's matches in its order, ranked, with Select all N matching taking the same items; never an erased or
+trashed photo, by its text or its caption, nor an item gone since the start; other filters still apply; an
+unreadable text index says so; and `search --text --format machine` prints the same lines as before.
+`tests/browser/test_browser_gallery_text_search.py` ticks the box in Chromium: the three matches best first, the
+chip, and unticked a plain search again.
 
 `tests/test_gallery_undo.py`: Undo of Keep (every tag and leaf it removed back,
 a file that had no sidecar), Favorite and Unfavorite (each rating back: four

@@ -403,31 +403,18 @@ def cmd_search_text(a):
     sidecar) holds every word of the query. Score: how often the words appear in both. Paths come from the
     library index (index.json), flagged content never.
     Read-only, like every search: nothing is pruned or written here (index --text does that)."""
-    import captions, ocr_index
+    import ocr_index, text_search
     if not ocr_index.words(a.query):
         sys.exit("semantic: search --text needs a word to look for")
+
+    def keep(p):
+        ext = os.path.splitext(p)[1].lower()
+        return not ((a.videos and ext not in VID) or (a.photos and ext not in IMG))
     try:
-        hits = ocr_index.search(a.query, STATE)
-    except ocr_index.sqlite3.DatabaseError as e:
+        cands = text_search.find(a.query, STATE, keep)  # the gallery's Text in photos runs the same
+    except text_search.Unreadable as e:
         sys.exit(f"semantic: the text index can't be read ({e}): check ocr-text.db in the state folder, or "
                  "delete it and run media-intake index --text")
-    try:
-        with open(os.path.join(STATE, "index.json")) as f:
-            lib = json.load(f) or {}
-    except (FileNotFoundError, ValueError):
-        lib = {}
-    flagged = label.flagged(STATE)
-    cap = captions.search(a.query, list(lib))  # read-only: sidecars of library files
-    cands = []
-    for p, e in lib.items():
-        s = e.get("sha") if isinstance(e, dict) else None
-        if (s not in hits and p not in cap) or flagged.get(s) == e.get("size") or not os.path.isfile(p):
-            continue
-        ext = os.path.splitext(p)[1].lower()
-        if (a.videos and ext not in VID) or (a.photos and ext not in IMG):
-            continue
-        cands.append((float(hits.get(s, 0) + cap.get(p, 0)), p))
-    cands.sort(key=lambda x: (-x[0], x[1]))
     emit(cands, a, unused_cutoff(a), unit="how often the words appear in the photo's text and caption")
 
 
