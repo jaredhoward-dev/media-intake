@@ -47,6 +47,7 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   days** = filed into the library in the last 30 days, by the file's inode
   change time, Possible child = `Review|child-in-shot`,
   Untagged, **Dates to check** (below), **On this day** (below); then **Events** with counts, the eight largest and "All N events";
+  then **Albums** with counts ("Albums", below);
   then **Places** (below); then, only once people and pets recognition has a store, **People & Pets**:
   each person and pet you named with the number of items tagged with the
   name and a pencil for its name menu, and **Name faces & pets** with "N to
@@ -430,6 +431,51 @@ Dates come from the sidecar's `XMP-exif:DateTimeOriginal`, else the file
 name, else the `YYYY-MM` folder (with the file's own time when it agrees),
 else the file time. Project and source fall back to where the file sits
 (`intake.infer`) when the sidecar has none.
+
+## Albums
+
+An album is a hand-picked collection that can cross dates and events: a
+holiday's best shots from three events, the photos for one person's
+birthday card. It is stored the way events and places are, as an
+`Album|<name>` tag in each member's XMP sidecar (`HierarchicalSubject`, with
+the name as its `dc:Subject` leaf), never in the photo and never in a state
+file (`media_intake/albums.py`). So an album survives a re-index, travels
+with the sidecars in a backup, and shows in digiKam as a keyword; an item
+that is trashed, erased or forgotten leaves every album with its sidecar,
+and an album whose last item went is no longer listed.
+
+- **The list**: the sidebar's **Albums** section, every album some listed
+  item is in with its count (`/api/facets` `facets.album`); an item in two
+  albums counts in both. A click shows that album (`?album=<name>`; the
+  album's name is the view's title) and a bar with **Rename…**, **Merge
+  into…** and **Share album**.
+- **Add to album…** (More… on a selection, `POST /api/album/add`,
+  `{"ids": [...], "album": name}`): a new album or one you have (the field
+  suggests them). A name is 1-58 visible characters on one line, runs of
+  spaces kept as one, without `|` and not starting with `-`. A name that
+  looks like an album you have (the same but for case, width, spacing, or a
+  dash or underscore for a space) joins that album instead of making a
+  second one that looks the same. Items already in it are not written again.
+- **Remove from album** (More… on a selection, shown only in an album's
+  view; `POST /api/album/remove`, `{"ids": [...], "album": name}`): only that
+  `Album|` tag goes; the files, their events and every other tag stay.
+- **Rename…** (`POST /api/album/rename`, `{"from": name, "to": name}`): every
+  sidecar with `Album|old` gets `Album|new`. Refused when the new name looks
+  like another album (joining one is a merge); a change of case or spacing of
+  its own name is allowed.
+- **Merge into…** (`POST /api/album/merge`, `{"from": [names], "into":
+  name}`): every item of the merged albums moves into an album that exists,
+  and they are gone afterwards. An item already in both is written once.
+- **Share album** (`POST /api/album/share`, `{"album": name}`): share-safe
+  copies of every item in the album in one new folder, the same job, checks
+  and folder as **Share** on a selection ("Share", below): all metadata and
+  GPS stripped, originals and sidecars only read. Like Share, two items with
+  the same file name are refused, and an album of more than 5000 items is
+  shared in parts (select them).
+
+Add, Remove, Rename and Merge run under the library lock and offer **Undo**
+(only `Album|` tags are written back). `Album|` is a tool namespace: "+ tag"
+refuses it, and it is not listed under My tags.
 
 ## Burst stacks
 
@@ -906,7 +952,8 @@ a scroll and a selection.
 ### Undo
 
 The message after **Keep**, **Favorite** / **Unfavorite**, a tag of yours
-added or removed (bar or large view), **Rotate**, **Set event** and **Fix
+added or removed (bar or large view), **Rotate**, **Set event**, the album
+actions (Add to album, Remove from album, Rename, Merge) and **Fix
 date** (Dates to check, above: undone through fix-dates' own record) has an
 **Undo** button (or Ctrl+Z / Cmd+Z
 while it shows). Trash, Erase and Share never offer it: a deleted
