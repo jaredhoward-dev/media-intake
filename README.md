@@ -79,6 +79,19 @@ backup drive, quarantine, review folder, Keep, Trash, Erase, ...).
   `recognition.dir` (default `<state>/recognition`, `0700`, files `0600`),
   are never backed up, and go with every `erase`, `forget`, `trash` and
   `sweep-erased` ([docs/recognition.md](docs/recognition.md)).
+  `plugin-errors.log` (`0600`) holds the traceback of each plugin hook that
+  failed; a traceback may name files, and nothing clears it, so delete it
+  yourself once read ([docs/plugins.md](docs/plugins.md)). Each batch folder
+  keeps stage's copy records: `stage-verified.jsonl` (each verified copy's
+  relative path, the source's size and modification time and the sha256),
+  `stage-failed.json`, `stage-attempts.json` and `stage-skipped.json` (the
+  files whose copy failed, their failure counts, and those `--skip-failed`
+  skipped, with the source path), and the queue keeps
+  `queue/<label>/skipped.json` (each skipped file's source path), all `0600`
+  under the `0700` state folder. They name files on the source drive or
+  phone, not library files, so `erase` and `forget` leave them; they go
+  only when you delete the batch or the queue folder
+  ([docs/queue.md](docs/queue.md)).
 - **Raw camera serial numbers are never written anywhere** (folder names,
   tags, plans, logs). A device id is a salted HMAC pseudonym of make, model
   and serial, keyed by `device-salt`.
@@ -184,6 +197,7 @@ media-intake offload phone-1 --phone <phone folder>   # after a backup: free the
 | `places list/add/rename/remove/suggest/tag` | My places: your own named places (Home, ...) as `Place\|<name>` tags beside the city; kept only in the state folder ([docs/places.md](docs/places.md)) |
 | `check-dates`, `fix-dates` | Find library files whose date looks wrong (clock-reset defaults, a camera newer than its date, numbering out of order, disagreeing dates; changes nothing), and correct them in their sidecars (a dry run until `--yes`; `--undo`) ([docs/dates.md](docs/dates.md)) |
 | `refile` | Move date-fixed files, each with its sidecar, into the `YYYY/YYYY-MM` folder of their fixed date, rekeying every record of their path (a dry run until `--yes`; `--undo`) ([docs/dates.md](docs/dates.md)) |
+| `promote` | Move library files, each with its sidecar, into a configured project folder (`--to KEY`, `--into SUB`), never replacing a file and rekeying every record of their path (a dry run until `--yes`; `--undo`) ([docs/intake.md](docs/intake.md#promoting-files-into-a-project-folder)) |
 | `migrate-tags` | One-shot: rewrite the legacy `Review\|not-trash` tag as `Owner\|not-trash` |
 | `index`, `search`, `similar` | Local semantic search (SigLIP); `search --text` and `index --text` find the words written in photos (Tesseract, no model) |
 | `vlm-trash` | Local vision-model second opinion on Suggested junk |
@@ -197,7 +211,7 @@ media-intake offload phone-1 --phone <phone folder>   # after a backup: free the
 | `prune-cache` | Delete gallery thumbnails and video proxies nothing in the library shows any more (`--dry-run` first) |
 | `space` | What takes room (largest videos, exact copies, near-copies, review folders, Suggested junk, the gallery cache) and what each clean-up would free; changes nothing (`--top N`, `--json`) |
 | `backup` | Copy the library (photos, videos, sidecars) to the backup drive: incremental, never deletes there |
-| `queue add/run/status/offload` | Import a source drive or a big laptop folder in resumable chunks |
+| `queue add/run/status/offload` | Import a source drive or a big laptop folder in resumable chunks; every copy is checksum-verified and resumable (`drive.copy_workers` copies at once), and `queue run --skip-failed` goes past a file whose copy fails twice, leaving it on the source ([docs/queue.md](docs/queue.md)) |
 | `share-copy` | Copy files with GPS and metadata stripped, for posting |
 | `doctor` | Check the install |
 

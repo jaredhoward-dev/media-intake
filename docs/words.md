@@ -29,6 +29,8 @@ buttons are named in **bold**, as they appear on screen.
 | **near-duplicate** | A photo that looks like one already in the library or in the batch (a re-save, a resize, a burst shot). Set aside in the review folder. |
 | **review folder** | A batch's near-duplicates and junk (tiny or empty images), set aside by `apply` for a glance. `purge-review` deletes it. |
 | **Added in the last 30 days** | The gallery's view of files filed into the library in the last 30 days, whatever their date. Right after a first import it holds the whole library. Was "Recently added". |
+| **Live Photo** | An iPhone still and its short MOV, taken together. The gallery shows the pair as one tile with a **Live** badge (the large view's **Play Live** plays the MOV); Trash, Erase, Share and Keep take both halves, and erase, forget and `to-records --finish` refuse one half alone unless you pass `--split-live-photo`. [gallery.md](gallery.md), "Live Photos". |
+| **Promote** | Move library files, each with its sidecar, into a project folder from the config (`promote FILE... --to KEY`): never replaces a file (a taken name gets the next free one), never copies to another drive, and rekeys every record of the old path. A dry run until `--yes`; `promote --undo` puts them back. [intake.md](intake.md), "Promoting files into a project folder". |
 | **offload** | Delete a batch's files from the source (phone, camera or source drive) once each has a checked copy in the library. Never for a laptop folder: you delete that yourself. |
 
 ## Deciding
@@ -61,6 +63,8 @@ buttons are named in **bold**, as they appear on screen.
 | **Junk check** | The gallery filter for the vision model's verdict: Judged junk (its count follows the "Junk score at least" slider), Judged fine or Not checked. |
 | **Possible child** | A content label for photos that may show a child. A hint only: it misses small or distant children. |
 | **Dates to check** | The gallery's view of the files `check-dates` found with a date that looks wrong (a clock-reset default, a camera newer than its date, out of order with the camera's numbering, dates that disagree), grouped by reason. Nothing changes until you **Fix date**. |
+| **On this day** | The gallery's view of the photos and videos taken on today's month and day in past years (on Feb 28 of a year without Feb 29, that day's too). It changes nothing. |
+| **Text in photos** | The gallery's search box option (and `search --text`) that finds the words written in photos (read on this computer by Tesseract) and in their local captions, not tags. The text of a photo the scan flagged is never kept. [search.md](search.md). |
 | **Free up space** | The gallery's page of what takes room (the `space` report): the largest videos, exact copies, near-copies kept, Suggested junk, review folders and the cache, with how much each would free. It changes nothing: each list opens in the grid, where you Keep, Trash or Erase as usual. |
 | **suggested date** | The date `check-dates` thinks a file was really taken, and where it came from: its GPS time, a date in its name, a cloud export, or its numbered neighbours (the camera's files before and after it). |
 | **Fix date** | Give library files a corrected date, in their sidecars only (the photo or video and its folder don't change): the suggested date, a date you type, or a shift (`+8y`). Undo puts it back. Commands: `fix-dates` (a dry run until `--yes`; `--undo`). |
@@ -103,12 +107,19 @@ Off until `bash setup.sh --recognition`; [recognition.md](recognition.md).
 | **slug** | An event's name in the sidecars: lowercase letters, digits and dashes, like `summer-2026` (`plan --event`, Set event, Rename). Always in the tooltip and the event bar. | The display name. |
 | **display name** | What the gallery shows for an event in the sidebar and the title: one you set with **Display name…**, else the slug made readable ("Summer 2026") when no other event looks like it, else the slug. Kept by the gallery in the state folder, never in a sidecar; two events never show alike. | The slug. |
 
+## Albums
+
+| Word | Means | Not to be confused with |
+| --- | --- | --- |
+| **Album** | A hand-picked collection that can cross dates and events, held only as an `Album\|<name>` tag in each member's sidecar (no album file; the photo is never changed). **Add to album…**, **Rename…**, **Merge into…** and **Share album**; the sidebar's **Albums** list. [gallery.md](gallery.md), "Albums". | An event (one trip or shoot). |
+
 ## Places
 
 | Word | Means | Not to be confused with |
 | --- | --- | --- |
 | **Place** | The city or town nearest a file's GPS (within 50 km), added by `tag` from offline GeoNames, like "Fernvale, Eastmarch, XA". The gallery's **Place** filter and Details row. | My places. |
 | **My places**, **My place** | Places you name yourself (Home, The cabin): a name, a point and a radius, kept only in the state folder's `places.json`. A file whose GPS is inside one gets it as a tag beside its Place. `media-intake places`, the gallery's **Places** list and **Add a place here…** ([places.md](places.md)). | Place (the city). |
+| **Map** | The gallery's view (first under **Places**) of where your photos and videos were taken: dots sized by how many each holds, and your places, on a plain drawing with no map tiles. Nothing is fetched from anywhere. Clicking a dot shows its files in the grid. [gallery.md](gallery.md). | |
 | **Probably here** | The gallery's guess for a file without GPS: a photo from the same camera, close in time, was in one of your places. Only a suggestion: **Yes** tags it, **No** stops it being suggested again. | |
 
 The tool's own tag names (`Review|maybe-trash`, `Owner|keep`, `Label|food`)

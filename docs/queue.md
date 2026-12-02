@@ -137,10 +137,15 @@ temporary copy is 0600 while in flight), which the library file keeps.
 Otherwise the temporary copy (and any unverified copy at that place in `raw/`)
 is removed, the file is listed with a short reason in the batch's
 `stage-failed.json` and left out of the manifest, so it is never planned,
-filed or offloaded. One exception: when the source changed since an earlier
-stage verified its copy and the new copy fails, the earlier copy (still
-matching its `stage-verified.jsonl` line) stays in `raw/` and keeps its
-manifest entry, so a failed retry never loses a good staged file. Stage still copies the rest, then exits non-zero with the
+filed or offloaded. When the source changed since an earlier stage verified
+its copy and the new copy fails, the earlier copy (still matching its
+`stage-verified.jsonl` line) stays in `raw/`, but its manifest entry is
+dropped too: offload checks a source only by its size against the manifest,
+so an entry for the earlier version could let a source changed in place to
+the same size be deleted while the library holds only the earlier copy. An
+entry stays only while the source still has the size and modification time
+that line records. A file `--skip-failed` skipped (below) never keeps an
+entry. Stage still copies the rest, then exits non-zero with the
 count (`3 files failed the checksum-verified copy and were not staged ...`),
 so the queue stops at stage; `run` again retries only those. The source is
 only ever read.

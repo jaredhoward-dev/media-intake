@@ -229,9 +229,10 @@ class Config(unittest.TestCase):
 
     def test_copy_workers(self):
         self.assertEqual(self.cfg("")["copy_workers"], 2)
-        self.assertEqual(self.cfg("[drive]\ncopy_workers = 4\n")["copy_workers"], 4)
-        for bad in ("0", "9", "true", '"2"', "1.5"):
-            with self.assertRaises(config.ConfigError):
+        for ok in (1, 4, 8):
+            self.assertEqual(self.cfg(f"[drive]\ncopy_workers = {ok}\n")["copy_workers"], ok)
+        for bad in ("0", "9", "-1", "true", "false", '"2"', "1.5"):
+            with self.subTest(bad=bad), self.assertRaises(config.ConfigError):
                 self.cfg(f"[drive]\ncopy_workers = {bad}\n")
 
 

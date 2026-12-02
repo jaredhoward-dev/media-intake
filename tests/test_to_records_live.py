@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """to-records and iPhone Live Photos: --finish refuses to erase one held half while the other half stays in the
-library (as forget and erase do), and the hand-off names that other half.
+library (as forget and erase do), and the hand-off names that other half while still copying the half named.
 
   python3 -I -m unittest discover -s tests -p test_to_records_live.py
 
@@ -11,6 +11,11 @@ import hashlib, json, os, sys, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_to_records  # noqa: E402
 from test_to_records import write  # noqa: E402
+
+
+def sha(p):
+    with open(p, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 class Live(unittest.TestCase):
@@ -50,6 +55,19 @@ class Live(unittest.TestCase):
         self.run_cli("--finish", "--backup-verified", "--yes", "--split-live-photo", "--no-wipe-free")
         self.assertFalse(os.path.exists(heic))
         self.assertTrue(os.path.isfile(mov), "--split-live-photo keeps the other half")
+
+    def test_copying_one_half_copies_names_the_partner_and_changes_no_original(self):
+        heic, mov = self.pair()
+        before = {p: sha(p) for p in (heic, mov)}
+        out = self.run_cli(heic, "--yes")
+        self.assertIn("IMG_1.HEIC is half of an iPhone Live Photo; its other half", out)
+        self.assertIn("IMG_1.MOV", out)
+        copy = os.path.join(self.inbox, "IMG_1.HEIC")
+        self.assertTrue(os.path.isfile(copy), "the note never stops the copy")
+        self.assertEqual(sha(copy), before[heic])
+        self.assertFalse(os.path.exists(os.path.join(self.inbox, "IMG_1.MOV")), "only the half named is copied")
+        self.assertEqual({p: sha(p) for p in (heic, mov)}, before, "both originals unchanged")
+        self.assertEqual(len(self.handoffs()), 1)
 
     def test_both_halves_handed_over_finish_together(self):
         heic, mov = self.pair()

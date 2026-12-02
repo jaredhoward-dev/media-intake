@@ -8,7 +8,9 @@ renamed into raw/<rel> (one rename on the same filesystem: a staged file is alwa
 plain copy gets (0666 less the umask; the temporary copy is 0600 while in flight). On a mismatch, a short read or
 an I/O error the temporary copy (and any stale copy at raw/<rel>) is removed and the file is reported as failed:
 this run did not stage it. A copy at raw/<rel> that a stage-verified.jsonl line records (a good copy of the
-source's earlier version, re-copied because the source changed) is kept, and stage keeps its manifest entry.
+source's earlier version, re-copied because the source changed) is kept in raw/, but stage drops its manifest
+entry unless the source still has the size and mtime that line records (source_matches): offload compares a
+source with its entry by size alone, so an entry for an earlier version could let a changed source be deleted.
 The source is only read.
 
 Resume: every verified copy appends a line to <batch>/stage-verified.jsonl (rel, size, mtime_ns, sha256 of the
@@ -148,6 +150,16 @@ def logged_sha(record, path):
     if not stat.S_ISREG(st.st_mode) or (st.st_size, st.st_mtime_ns, st.st_ino) != want:
         return None
     return sha
+
+
+def source_matches(record, path):
+    """True when the source at path still has the size and mtime_ns a stage-verified.jsonl record gives: the
+    staged copy that record describes is a copy of the source as it is now."""
+    try:
+        st = os.stat(path)
+        return (st.st_size, st.st_mtime_ns) == (int(record["size"]), int(record["mtime_ns"]))
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
 
 
 def clear_parts(batch_dir):
