@@ -1260,7 +1260,9 @@ class Rec:
         """The sidebar's People & Pets: per kind the owner names with the number of library items tagged with
         each (tagged: {who_key: count}), clusters still to name and suggestions waiting. None without a store.
         Spellings with one recog.name_key ("Rex" and "rex") are one entry, shown as named_heads picks for the
-        Named view, with their counts together; alias: {shown: [the other spellings]}, for those with any."""
+        Named view, with their counts together; alias: {shown: [the other spellings]}, for those with any; spell:
+        {other spelling: [its own clusters, its own suggestions]} (files are counted per name, all spellings
+        together: a file's tag spelling isn't kept apart)."""
         with self.lock:
             c = self.conn()
             if c is None:
@@ -1290,7 +1292,9 @@ class Rec:
                                      (k,)).fetchone()[0]
                     sugg = c.execute("SELECT COUNT(*) FROM detections WHERE kind=? AND how='suggested' AND name != ?",
                                      (k, recog.IGNORED)).fetchone()[0]
-                    out.append(dict(kind=k, prefix=pre, names=[list(x) for x in names], alias=alias, unnamed=todo,
+                    spell = {n: [len(per[n][0]), per[n][1]] for al in alias.values() for n in al}
+                    out.append(dict(kind=k, prefix=pre, names=[list(x) for x in names], alias=alias, spell=spell,
+                                    unnamed=todo,
                                     suggestions=sugg, run=self.run(c, k)))
             except sqlite3.Error:
                 return None
@@ -2193,8 +2197,15 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         if f.get("space"):  # Free up space: one section's files, largest first (a search narrows it by words)
             ids, ranked = self.space_ids(f["space"]), True
             words = q.casefold().split()
-            ids = [i for i in ids if self.live(i) and self.text_match(self.items[i], words)]
-            note = SPACE_NOTES.get(f["space"])
+            if q and f.get("qtext"):  # Text in photos narrows it by the words in the photos, as the chip says
+                hits, tnote = self.text_hits(q)
+                hits = set(hits)
+                ids = [i for i in ids if self.live(i) and i in hits]
+                # the index unreadable: say so (it would look like no match), else the section's own note
+                note = SPACE_NOTES.get(f["space"]) if tnote == f"Text in photos: {q}" else tnote
+            else:
+                ids = [i for i in ids if self.live(i) and self.text_match(self.items[i], words)]
+                note = SPACE_NOTES.get(f["space"])
         elif sim not in (None, ""):
             try:
                 si = int(sim)
@@ -3129,9 +3140,9 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
             out["dest"] = self.shown(d)  # a Share this server started: its folder, for a page that re-attached
         return out
 
-    def trash(self, ids, confirm):
-        if confirm is not True:
-            raise ValueError("confirm the trash")
+    def trash_paths(self, ids):
+        """The ids Trash would take (with their Live Photo halves) and their paths, or ValueError before anything
+        starts: a file outside the library, or half of a Live Photo the gallery doesn't know as a pair."""
         with self.lock:
             ids = self.with_live(self.targets(ids))
             paths = [self.items[i]["path"] for i in ids]
@@ -3140,7 +3151,13 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
                 raise ValueError(f"{len(bad)} items are not library files")
             live = intake.live_photos.refusals(paths, STATE)  # never one half of a Live Photo alone
             if live:
-                raise ValueError(intake.live_photos.refusal_message(live, "trashing"))
+                raise ValueError(intake.live_photos.refusal_message(live, "trashing", whole=LIVE_WHOLE))
+            return ids, paths
+
+    def trash(self, ids, confirm):
+        if confirm is not True:
+            raise ValueError("confirm the trash")
+        ids, paths = self.trash_paths(ids)
         self.start_job("trash", [["trash", *paths, "--yes"]], ids)
         return f"trashing {self.tiles(ids)}"
 
@@ -3157,7 +3174,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
                 raise ValueError(f"{len(bad)} items are not library files")
             live = intake.live_photos.refusals(paths, STATE)
             if live:
-                raise ValueError(intake.live_photos.refusal_message(live, "erasing"))
+                raise ValueError(intake.live_photos.refusal_message(live, "erasing", whole=LIVE_WHOLE))
         args = ["forget", *paths, "--yes"] + (["--drive", self.drive] if self.drive else [])
         self.start_job("erase", [args], ids)
         return f"erasing {self.tiles(ids)} everywhere"
@@ -3284,27 +3301,47 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         """Suggested junk's Apply: Keep (sidecar, now) then Trash (job). A file marked Trash that is a favorite or
         kept by the time Apply runs (starred or kept since the mark, on this page, another one or in digiKam:
         its sidecar is re-read here) is skipped, never trashed, and the reply says so ("trashed": the ids the
-        job got). Plain Trash (/api/trash) isn't held back: it is asked for item by item and confirmed."""
+        job got). A Live Photo goes as a pair (with_live), so the pair is skipped when either half is a favorite
+        or kept (its short video starred in digiKam, say). Trash that would be refused (not a library file, half
+        a Live Photo) is refused before Keep writes anything: Apply never half-applies. Plain Trash (/api/trash)
+        isn't held back: it is asked for item by item and confirmed."""
         if trash and confirm is not True:
             raise ValueError("confirm the trash")
-        msg, sent = [], []
-        if keep:
-            r = self.keep(keep)
-            msg.append(r["result"] if isinstance(r, dict) else r)  # Apply offers no Undo (it may trash too)
-        if trash:
-            with self.lock:
-                ids = self.targets(trash)
-                self.refresh(ids)
-                skipped = [i for i in ids if self.items[i]["fav"] or self.items[i]["kept"]]
-                sent = [i for i in ids if i not in skipped]
+        msg, sent, skipped = [], [], []
+        with self.lock:  # no star lands between the check and the job (an RLock: keep and trash take it again)
+            if trash:
+                sent, skipped = self.unheld(trash)
                 if sent:
-                    self.trash(sent, confirm)  # under the same lock: no star lands between the check and the job
+                    self.trash_paths(sent)  # refused here, before Keep writes a sidecar
+            if keep:
+                r = self.keep(keep)
+                msg.append(r["result"] if isinstance(r, dict) else r)  # Apply offers no Undo (it may trash too)
+            if trash:
+                sent, skipped = self.unheld(trash)  # Keep may have just kept one marked Trash too
+                if sent:
+                    self.trash(sent, confirm)
                     msg.append(f"Trashing {len(sent)}.")
                 if skipped:
                     msg.append(f"Skipped {len(skipped)}: favorite/kept.")
         if not msg:
             raise ValueError("nothing decided")
         return dict(result=" ".join(msg), trashed=sent)
+
+    def unheld(self, ids):
+        """(sent, skipped) of ids marked Trash: skipped when it, or the other half of its Live Photo, is a favorite
+        or kept now (sidecars re-read)."""
+        ids = self.targets(ids)
+        self.refresh(self.with_live(ids))
+        held = [i for i in ids if any(self.items[j]["fav"] or self.items[j]["kept"] for j in self.with_live([i]))]
+        return [i for i in ids if i not in held], held
+
+
+# The gallery's Live Photo refusal: a tile takes the other half it knows (App.with_live), so a refusal means that half
+# is not in the gallery's library (moved out, or in a folder the gallery doesn't show) and can't be selected here.
+LIVE_WHOLE = ("The other half is not in the gallery's library, so it can't be selected here: put it back in the "
+              "library and reload, or delete both together in a terminal (media-intake trash, or forget to erase, "
+              "naming both files)")
+
 
 def view_list(views):
     """Plugin tab dicts, checked: id a slug, title text, script a string."""
@@ -4640,13 +4677,17 @@ function renderRec(){const R=facets&&facets.rec,L=$("#reclist");L.replaceChildre
 function hintSeen(){LS.set("rechint","1");$("#rechint").hidden=true}
 $("#rechintx").onclick=hintSeen;
 // a name as /api/facets lists it: {kind, name, tag, items (files tagged), clusters, sugg (waiting), run, alias}, or null.
-// One entry holds every spelling of a name ("Rex" and "rex", k.alias); asked for another spelling, its counts are the
-// entry's and alias is empty, so the name actions act on that spelling
+// One entry holds every spelling of a name ("Rex" and "rex", k.alias); asked for another spelling, its clusters and
+// suggestions are that spelling's own (k.spell), its files every spelling's together (allItems: the words say so), and
+// alias is empty, so the name actions act on that spelling
 function recAlias(k,n){return (k&&k.alias&&Object.hasOwn(k.alias,n)&&k.alias[n])||[]}
 function recEntry(kind,name){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===kind),x=k&&k.names.find(v=>v[0]===name||recAlias(k,v[0]).includes(name));
- return x?{kind,name,tag:k.prefix+name,items:x[1],clusters:x[2],sugg:x[3],run:k.run,alias:x[0]===name?recAlias(k,name):[]}:null}
+ if(!x)return null;const own=x[0]===name,sp=!own&&k.spell&&Object.hasOwn(k.spell,name)?k.spell[name]:null;
+ return {kind,name,tag:k.prefix+name,items:x[1],clusters:sp?sp[0]:x[2],sugg:sp?sp[1]:x[3],run:k.run,alias:own?recAlias(k,name):[],allItems:!own}}
+// a name's files, as its dialogs and bars say them: another spelling's are every spelling's together
+function fileWords(e){return plural(e.items,"file")+(e.allItems?" (all spellings of the name together)":"")}
 function whoEntry(t){const R=facets&&facets.rec,k=R&&t&&R.kinds.find(x=>t.startsWith(x.prefix));return k?recEntry(k.kind,t.slice(k.prefix.length)):null}
-function nameSummary(e){return [RW[e.kind].one,plural(e.items,"file"),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · ")}
+function nameSummary(e){return [RW[e.kind].one,fileWords(e),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · ")}
 // the name-level actions (every cluster with the name; POST /api/rec/rename-name, merge-name, remove-name, not-here)
 async function namePost(act,e,body){try{return await api("/api/rec/"+act,Object.assign({kind:e.kind,run:e.run,name:e.name},body))}
  catch(x){if(x.status===409&&!x.busy)loadFacets().catch(()=>{});throw x}}  // after a re-cluster: the next try uses the new run
@@ -4666,7 +4707,7 @@ function nameMenu(e,item){if(!e){errorToast(RW.notMine);return}const m=el("div",
  mk("Remove name…",()=>askRemoveName(e));
  confirmBox(e.name,[nameSummary(e),m],false,null);$("#mgo").hidden=true;$("#mno").textContent="Close";m.querySelector("button").focus()}
 function askRenameName(e){const w=RW[e.kind];
- askField("Rename "+e.name+"?",["Every "+w.noun+" named "+e.name+" gets the new name: "+plural(e.clusters,"cluster")+" in "+plural(e.items,"file")+(e.sugg?", and the "+plural(e.sugg,"suggestion")+" waiting":"")+". The tags in their sidecars change with it; your own tags stay.",
+ askField("Rename "+e.name+"?",["Every "+w.noun+" named "+e.name+" gets the new name: "+plural(e.clusters,"cluster")+" in "+fileWords(e)+(e.sugg?", and the "+plural(e.sugg,"suggestion")+" waiting":"")+". The tags in their sidecars change with it; your own tags stay.",
   "A name that looks like another one you gave (the same but for case or spacing) is refused: Merge into… makes two names one. Undo is in the message afterwards."],"New name",e.name,
   async()=>{const v=$("#mfield").value,why=recProblem(v);if(why)throw new Error(why);await afterName(await namePost("rename-name",e,{to:v.trim()}),e)},null);$("#mgo").textContent="Rename"}
 function otherNames(e){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===e.kind);return k?k.names.flatMap(x=>[x[0],...recAlias(k,x[0])]).filter(n=>n!==e.name):[]}
@@ -4674,10 +4715,10 @@ function otherNames(e){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===
 function askMergeName(e,into){const w=RW[e.kind],others=otherNames(e);
  if(!others.length){closeModal();errorToast("There is no other "+w.one.toLowerCase()+" named yet to merge "+e.name+" into.");return}
  const sl=el("select");sl.id="mergeto";others.forEach(n=>{const o=el("option",null,n);o.value=n;sl.append(o)});if(into&&others.includes(into))sl.value=into;const lab=el("label",null,"Merge into ");lab.htmlFor="mergeto";const p=el("p","plrad");p.append(lab,sl);
- confirmBox("Merge "+e.name+" into another name?",["Every "+w.noun+" named "+e.name+" is named the one you pick, and "+e.name+" is gone afterwards: one "+w.one.toLowerCase()+", one tag. Your own tags stay.",p,"Undo is in the message afterwards."],false,
+ confirmBox("Merge "+e.name+" into another name?",["Every "+w.noun+" named "+e.name+" ("+plural(e.clusters,"cluster")+") is named the one you pick, and "+e.name+" is gone afterwards: one "+w.one.toLowerCase()+", one tag. Your own tags stay.",p,"Undo is in the message afterwards."],false,
   async()=>{await afterName(await namePost("merge-name",e,{into:sl.value}),e)},"Merge");sl.focus()}
 function askRemoveName(e){const w=RW[e.kind];
- confirmBox("Remove the name "+e.name+"?",["Every "+w.noun+" named "+e.name+" loses the name ("+plural(e.clusters,"cluster")+"), and the tags written for it come out of the sidecars of "+plural(e.items,"file")+". Your own tags stay.","Its clusters go back to To name. Undo is in the message afterwards."],false,
+ confirmBox("Remove the name "+e.name+"?",["Every "+w.noun+" named "+e.name+" loses the name ("+plural(e.clusters,"cluster")+"), and the tags written for it come out of the sidecars of "+fileWords(e)+". Your own tags stay.","Its clusters go back to To name. Undo is in the message afterwards."],false,
   async()=>{await afterName(await namePost("remove-name",e,{}),e,true)},"Remove name")}
 function askNotHere(e,item){const w=RW[e.kind];
  confirmBox("Not "+e.name+" in "+item.name+"?",["The "+w.noun+" named "+e.name+" in this file is taken out of the name, and the tag comes off this file's sidecar. Other files keep it.","Undo is in the message afterwards."],false,
@@ -4686,7 +4727,7 @@ function reviewSugg(e){closeModal();if(vi>=0)closeViewer();RV={kind:e.kind,show:
 // the filtered view's bar (a name's grid, ?who=): the name, Person / Pet, its counts and the name's actions
 function paintWhoBar(){const t=F.who||"",e=whoEntry(t),pet=t.startsWith("Pets|");
  $("#whoname").textContent=(pet?RW.pet.one:RW.face.one)+": "+whoName(t);
- $("#whosub").textContent=e?[plural(e.items,"file"),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · "):RW.notMine;
+ $("#whosub").textContent=e?[fileWords(e),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · "):RW.notMine;
  ["#whoren","#whorm"].forEach(q=>{$(q).hidden=!e});$("#whomerge").hidden=!e||!otherNames(e).length;$("#whosugg").hidden=!e||!e.sugg;if(e&&e.sugg)$("#whosugg").textContent="Review suggestions ("+fmt(e.sugg)+")"}
 $("#whoren").onclick=()=>{const e=whoEntry(F.who);if(e)askRenameName(e)};
 $("#whomerge").onclick=()=>{const e=whoEntry(F.who);if(e)askMergeName(e)};
@@ -4842,7 +4883,7 @@ async function renderNames(keep,after,single,aname){const P=$("#plugin"),g=++rge
 // ---------------------------------------------------------------- filter state
 function setF(k,v){if(v)F[k]=v;else delete F[k];simId=null;if(plugView()){setView("lib");return}syncUI();reset()}
 function clearAll(){F={aimin:F.aimin||"0.7"};$("#q").value="";simId=null;syncUI();reset()}
-function navActive(){if(view!=="lib")return view;const a=activeKeys();if(a.length===1&&!$("#q").value.trim()&&simId===null){if(F.event)return "ev";if(F.album)return "al";if(F.myplace)return "pl";if(F.who)return "who";if(F.added)return "recent";if(F.review==="favorite")return "fav";if(F.review==="child-in-shot")return "child";if(F.review==="untagged")return "untagged";if(F.dates)return "dates";if(F.day)return "day"}return "lib"}
+function navActive(){if(view!=="lib")return view;if(F.space)return "space";if(F.bbox)return "map";const a=activeKeys();if(a.length===1&&!$("#q").value.trim()&&simId===null){if(F.event)return "ev";if(F.album)return "al";if(F.myplace)return "pl";if(F.who)return "who";if(F.added)return "recent";if(F.review==="favorite")return "fav";if(F.review==="child-in-shot")return "child";if(F.review==="untagged")return "untagged";if(F.dates)return "dates";if(F.day)return "day"}return "lib"}
 function syncUI(){$$("button[data-k]").forEach(b=>b.setAttribute("aria-pressed",String((F[b.dataset.k]||"")===b.dataset.val)));
  $$(".fs").forEach(s=>{const k=SECKEY[s.dataset.s]||s.dataset.s;s.querySelector(".fs-v").textContent=F[k]?chipVal(k):""});
  const n=activeKeys().length;$("#clear").hidden=!n;$("#clear").textContent=`Clear filters (${n})`;$("#rbadge").hidden=!n;$("#rbadge").textContent=n;
@@ -4890,14 +4931,16 @@ function listState(kind,head,o){o=o||{};const d=el("div","state"+(kind==="error"
  if(o.act){const b=el("button","btn",o.act.label);b.type="button";b.onclick=o.act.fn;d.append(b)}$("#list").replaceChildren(d);return d}
 function loadingState(){const d=listState("loading"),p=el("p"),sp=el("span","spin");sp.setAttribute("aria-hidden","true");p.append(sp,"Loading your library…");d.append(p);
  $("#main").setAttribute("aria-busy","true")}
-const QUICK=["fav","recent","child","untagged","dates","day","ev","al","pl","who"];
+// views that are a filter on the grid: leaving one (another sidebar entry) clears it. Free up space's and the Map's lists
+// (space=, bbox=) are theirs even narrowed by a search or a filter
+const QUICK=["fav","recent","child","untagged","dates","day","ev","al","pl","who","space","map"];
 function emptyState(note){const q=$("#q").value.trim(),nf=activeKeys().length,na=navActive();
  if(simId!==null)return listState("none",note||"No photos look like this one.",{act:{label:"Back to the "+TITLES.lib.toLowerCase(),fn:()=>{simId=null;syncUI();reset()}}});
  if(facets&&facets.total===0)return listState("none","Your library is empty.",{lines:["To add photos and videos, run these in a terminal, with the folder they are in:"],
   cmd:"media-intake stage <folder> --kind folder --batch first\nmedia-intake plan first\nmedia-intake scan first\nmedia-intake apply first",
   after:["Then reload this page. Getting started (docs/getting-started.md) explains each step."]});
  if(view==="lib"&&na==="dates")return listState("none","No dates to check right now.",{lines:[facets&&facets.dates_checked?"The last check found nothing more to look at. To check the library again, run this in a terminal, then reload this page:":"To look for photos and videos with a wrong date, run this in a terminal, then reload this page:"],cmd:"media-intake check-dates",act:{label:"Show the whole "+TITLES.lib.toLowerCase(),fn:clearAll}});
- if(view==="lib"&&QUICK.includes(na))return listState("none","Nothing in "+(na==="ev"?evLabel(F.event):na==="al"?F.album:na==="pl"?plName(F.myplace):na==="who"?whoName(F.who):TITLES[na])+" right now.",{act:{label:"Show the whole "+TITLES.lib.toLowerCase(),fn:clearAll}});
+ if(view==="lib"&&QUICK.includes(na)&&!((na==="space"||na==="map")&&(q||nf>1)))return listState("none","Nothing in "+(na==="ev"?evLabel(F.event):na==="al"?F.album:na==="pl"?plName(F.myplace):na==="who"?whoName(F.who):TITLES[na])+" right now.",{act:{label:"Show the whole "+TITLES.lib.toLowerCase(),fn:clearAll}});
  if(q||nf)return listState("none","Nothing matches "+(q&&nf?"this search and these filters":q?"this search":"these filters")+".",
   {act:{label:q&&nf?"Clear search and filters":q?"Clear search":"Clear filters",fn:clearAll}});
  if(view==="sug")return listState("none","No "+WORDS.view.sug.toLowerCase()+" right now.",{lines:["When the tools flag a photo as possible junk, it shows up here for you to mark Keep or Trash."]});
@@ -4944,9 +4987,10 @@ function toggleStack(n){const it=items[n];if(!it||it.b==null)return;const b=it.b
  const ct=c>=0?$("#t"+items[c].id):null;if(ct){ct.classList.toggle("stack",!openB[b]);const x=ct.querySelector(".x");if(x)x.textContent=stackLabel(items[c]);const bx=ct.querySelector(".bx");if(bx)paintBx(bx,items[c]);ct.focus({preventScroll:false})}
  if(dropped)toast(`Stack closed: ${dropped} hidden shot${dropped>1?"s":""} unselected (actions act on the cover only).`);paintSel()}
 function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.dataset.n=n;t.dataset.item=it.n;t.tabIndex=it.id===roveId?0:-1;t.title=it.n+(it.dr?"\n"+it.dr:"");
- /* the photo (or its placeholder) is a tap target of its own, so a tap at the tile's centre opens it on a phone: a
-    browser moves a finger's tap that lands on no target of its own onto the nearest one (touch adjustment), which on
-    a small tile was the checkbox in the corner. The click still bubbles to the tile, which opens the large view. */
+ /* a tap at the tile's centre opens it on a phone: what is tested for that is the phone layout's 96 px minimum tile
+    (its corner targets leave the centre clear). This no-op listener on the photo (or its placeholder) is kept as a
+    hedge: it makes the photo a click target of its own, which may keep a browser's touch adjustment from moving a
+    centre tap onto the corner checkbox; that effect is not verified on a device. The click bubbles to the tile. */
  const tapOwn=()=>{},im=el("img");im.loading="lazy";im.decoding="async";im.alt=it.n;im.src="/t/"+it.id;im.addEventListener("click",tapOwn);
  im.onerror=()=>{const ph=el("div","ph",(it.m==="video"?"video: ":"")+it.n);ph.addEventListener("click",tapOwn);im.replaceWith(ph)};t.append(im);
  // the checkbox in a larger hit area (a tap beside the 22 px box still ticks it); none in Suggested junk, whose Keep / Trash marks are the only choice there
@@ -5600,8 +5644,8 @@ function setView(v){view=v;simId=null;sugFocus=v==="sug";document.body.dataset.v
   pv.render(P,{el,api:(p,b)=>api("/plugin/"+id+"/"+p,b),media:p=>"/plugin/"+id+"/media/"+p})}
  else{syncUI();reset()}}
 $$(".nv[data-v]").forEach(b=>b.onclick=()=>{const v=b.dataset.v;
- if(v==="lib"){if(QUICK.includes(navActive()))F={aimin:F.aimin};setView("lib")}
- else if(v==="sug"||v.startsWith("p-")||v==="names"||v==="space"||v==="map"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};setView(v)}
+ if(v==="lib"){if(QUICK.includes(navActive())||F.space||F.bbox)F={aimin:F.aimin};setView("lib")}
+ else if(v==="sug"||v.startsWith("p-")||v==="names"||v==="space"||v==="map"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};delete F.space;delete F.bbox;setView(v)}
  else{F={aimin:F.aimin};if(v==="recent")F.added=String((facets&&facets.recent_days)||30);if(v==="child")F.review="child-in-shot";if(v==="untagged")F.review="untagged";if(v==="fav")F.review="favorite";if(v==="dates")F.dates="all";if(v==="day")F.day="today";$("#q").value="";setView("lib")}
  if(mqPhone.matches&&drawer){drawer=false;layout()}});
 $("#qtext").onchange=()=>{if($("#q").value.trim()&&simId===null){syncUI();reset()}};

@@ -126,9 +126,10 @@ without one" (`/api/facets` gives `drive`, the mount or null).
 - **Phone layout** (760 px or narrower): a tile is at least 96 px wide
   whatever the size slider says, so its corner taps (the checkbox top left,
   ×N top right, the star and Share bottom right) leave its centre clear: a
-  tap at the centre opens the large view and never ticks the tile (the photo
-  is a tap target of its own, so the browser's touch adjustment doesn't move
-  the tap onto the checkbox), and the checkbox's corner still ticks it. The
+  tap at the centre opens the large view and never ticks the tile, and the
+  checkbox's corner still ticks it. (The photo also has a click listener of
+  its own, a hedge against touch adjustment moving a centre tap onto the
+  checkbox; the 96 px minimum is what the tests check.) The
   month heading sticks under the header and sits above the checkboxes of the
   tiles scrolling beneath it (each tile is its own stacking context).
   Suggested junk shows two columns, Keep and Trash inside each tile.
@@ -330,7 +331,11 @@ page's own handlers and fails when the list leaves one out.
   one that is a favorite or kept by then (starred or kept since the mark, on
   this page, another one or in digiKam) is skipped, never trashed, and the
   message says "Skipped N: favorite/kept." (the reply's `trashed` lists the
-  ids the Trash job got). Plain **Trash** on a favorite stays allowed: you
+  ids the Trash job got). A Live Photo is skipped whole when either half is
+  a favorite or kept (its short video starred in digiKam, say). A Trash that
+  would be refused (not a library file, half a Live Photo the gallery
+  doesn't know as a pair) is refused before Keep writes anything, so Apply
+  never keeps some and then stops. Plain **Trash** on a favorite stays allowed: you
   ask for it item by item, and its confirm shows what goes.
 - **Favorites**: below ("Favorites").
 - **Events**: every event in the library, from the sidecars' `Event|<slug>`
@@ -428,6 +433,8 @@ page's own handlers and fails when the list leaves one out.
   the `bbox=<south>,<west>,<north>,<east>` filter (degrees, edges included;
   west greater than east crosses the 180th meridian), shown as a **Map**
   chip you can clear and combined with every other filter in `App.matches`.
+  While it is open the title and sidebar highlight say **Map**; another
+  sidebar entry (Library, Suggested junk, a quick view) clears it.
   What the page gets is screen positions, counts, the squares' boxes
   (rounded outward to 5 decimals, so a box holds every point its dot drew)
   and the graticule labels; never an item's or a place's own coordinates,
@@ -726,7 +733,12 @@ the gallery reads that store and never creates one. Words:
   with both tags once), clusters and suggestions together and "also written
   rex" in its tooltip (`alias` in `/api/facets`' `rec` kind); its click shows
   the files of every spelling (`who=` matches the tag by the same key), and
-  its name menu adds **Merge rex into Rex…**. Beside each name a pencil (shown on
+  its name menu adds **Merge rex into Rex…**, whose dialog gives rex's own
+  cluster count (`spell` in the same kind: each other spelling's own clusters
+  and suggestions). Files are counted per name, every spelling together, so
+  where a dialog or the name's bar speaks for one spelling (a `who=` link to
+  rex, say) it says "(all spellings of the name together)" after the file
+  count. Beside each name a pencil (shown on
   hover or focus, always on a touch screen or phone, 44 px there) opens the
   **name menu** (below). Until a name or a pencil is first used (or **Got
   it**), a one-line hint under the heading says "Click a name to see its
@@ -1320,8 +1332,12 @@ you act on them with the usual Keep, Trash and Erase (each asking as always):
 - **Largest videos**, **Exact copies** and **Near-copies kept in the
   library**: a button lists the section in the grid, largest first (copies
   set by set, side by side), with a **Free up space** filter chip; clearing
-  it (×, or Clear filters) goes back to the library. The other filters,
-  Select all and a word search narrow it as anywhere. A copy set with one
+  it (×, or Clear filters) goes back to the library, and so does leaving it
+  for another sidebar entry (Library, Suggested junk or a quick view): the
+  list's title and sidebar highlight stay **Free up space** while it is
+  open. The other filters, Select all and a word search narrow it as
+  anywhere; with **Text in photos** ticked the search narrows it by the
+  words in the photos and their captions, as the chip says. A copy set with one
   file left is no longer listed. The lists are those of the last time the
   page was opened: open it again to measure anew.
 - **Suggested junk**: a button opens that view at its default Junk score.
@@ -1483,7 +1499,9 @@ inside the padding, one point centred, the 180th meridian), clusters and their b
 exactly its dot's points, across 180 too, never a point's own coordinate), the `bbox` parser and test,
 the graticule's step and labels, `App.map_data` and `App.matches` on synthetic items (gone and
 GPS-less items left out, `bbox` narrowing with another filter), the CSP, and a page with no external URL
-or tile template.
+or tile template. `tests/browser/test_browser_gallery_map.py` runs it in Chromium: a dot per cluster of
+items with GPS and the count without, a dot (click or Enter) opening the grid on its items with a Map chip
+and title, the chip or Library going back, and no request leaving 127.0.0.1.
 
 `python3 -I -m unittest discover -s tests -p test_gallery_people.py`: People & Pets on a
 synthetic recognition store built through recog's API with a mock detector
@@ -1553,7 +1571,7 @@ file left dropped, the space filter combined with Kind, an unknown section listi
 changing no file.
 `tests/browser/test_browser_gallery_space.py` runs the page in Chromium: every section with its size, each
 list opening the grid with its chip in size order, the chip (or Clear filters) going back to Library,
-Suggested junk's button, the commands and no button for review folders and the cache, and no POST.
+Library or Suggested junk in the sidebar leaving the list without its filter, Suggested junk's button, the commands and no button for review folders and the cache, and no POST.
 
 `tests/test_gallery_dates.py`: Dates to check over the real check-dates' report (the sidebar count, the
 groups in order, each tile's suggestion, `dates=<kind>`), Fix date by the suggestion, a set date and a shift
@@ -1601,7 +1619,9 @@ root, a broken plan), one tile with `lp` and the MOV out of the listing,
 the Videos filter, a search and the sidebar counts, the MOV back as a plain
 tile once its still is gone, Play Live's `live_detail`, and Trash, Erase,
 Share and Keep of the still taking the MOV (a MOV already gone not added)
-with the pair counted once.
+with the pair counted once. `tests/test_gallery_decide_live.py`: Suggested junk's Apply taking a still's
+MOV, skipping a pair whose MOV is kept or a favorite, refusing before Keep writes anything; the gallery's
+refusal words (the other half outside the library); Text in photos narrowing a Free up space list.
 `tests/test_gallery_bursts.py`: which files stack (planned shots in time
 order, a camera burst id over the clock, a near-copy of the same second, a
 copy from another device, an unplanned file without a marker and a video
