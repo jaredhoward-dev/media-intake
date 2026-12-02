@@ -173,7 +173,7 @@ media-intake scan BATCH                 # local detectors; flags only
 media-intake apply BATCH                # moves files; prints a summary
 media-intake quarantine BATCH           # counts + the folder to open, and the erase line for its kind
 media-intake release BATCH FILE...      # false positive -> library
-media-intake erase BATCH [--phone PHONE [--keep-phone-thumbnails]] [--drive DRIVE [--no-wipe-free]] [--yes]
+media-intake erase BATCH [--phone PHONE [--keep-phone-thumbnails]] [--drive DRIVE [--no-wipe-free]] [--split-live-photo] [--yes]
 media-intake forget FILE... [--drive DRIVE] [--split-live-photo] [--yes]   # asks (type ERASE) before anything moves
 media-intake to-records FILE... [--yes] | --list | --finish --backup-verified [--drive DRIVE] [--yes]   # records.md
 media-intake verify-gone [BATCH] [--drive DRIVE]   # with BATCH, also its last erase coverage report
@@ -706,10 +706,32 @@ such switch. Refusing was picked over adding the partner to the selection
 silently: a delete never grows past what you chose.
 
 The guard reads every batch's `plan.json` (the filed place `dst`, a review
-copy's `dst`, and `lib_dst` once released). A partner already gone, a file
-with no plan entry (filed before this, or moved by `refile` since), a broken
-`plan.json`, and a quarantined file (erased per batch with `erase`) are not
-guarded. The review page's burst "Keep this one" runs `trash` and so is
+copy's `dst`, and `lib_dst` once released). `refile` rewrites those places,
+so a pair follows a refile. A plan written before `plan` recorded
+`live_pair` is paired when the guard reads it, by the same rules, from the
+plan's own date, device and ContentIdentifier (no file is opened; a plan that
+predates `content_id` pairs by name and clock only). A file no batch plan
+lists (put in the library by hand, or by another tool) is not guarded; no
+scan reads pairs back from the files themselves. A partner already gone is
+nothing to keep together.
+
+**A broken `plan.json` refuses.** When a batch's `plan.json` exists but
+cannot be read, a still or MOV (`.heic`, `.heif`, `.jpg`, `.jpeg`, `.mov`)
+named to `trash`, `forget` or the gallery's Trash and Erase is refused, with
+the plan's path: it may list that file's other half. Restore the plan from a
+backup, or move it aside (that batch's files are then not guarded); the
+CLI's `--split-live-photo` goes ahead without the check. Other kinds of file
+are not held up.
+
+**Quarantine.** `erase BATCH` checks its quarantined files the same way: one
+half of a pair in quarantine whose other half is filed, released or in the
+review folder is refused before it asks, naming that half. Both halves in
+quarantine are erased together. To erase the pair whole, `forget` the other
+half too (it is not refused, since its partner is no longer in the library),
+or pass `--split-live-photo` to `erase` to keep it. The review page runs
+`erase` without the flag, so its Erase stops there too and logs why. `erase`
+also refuses, saying so, when the batch's own `plan.json` cannot be read.
+The review page's burst "Keep this one" runs `trash` and so is
 refused the same way when a shot's partner is filed elsewhere.
 
 ### Devices

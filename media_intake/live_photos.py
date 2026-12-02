@@ -21,8 +21,10 @@ com.apple.quicktime.content.identifier). Pairing:
    IMG_1234.MOV, case-insensitive), capture times at most GAP apart, and the same device when both
    know theirs. Two different ids never pair.
 
-partners() reads every batch's plan.json for the deletion guard (refusals()): trash and forget refuse to
-delete one half of a pair while the other half stays on disk, unless the caller splits it on purpose.
+scan() reads every batch's plan.json for the deletion guard (refusals()): trash and forget refuse to
+delete one half of a pair while the other half stays on disk, unless the caller splits it on purpose. A plan
+from before live_pair was recorded is paired from its own rows (links()); a broken plan.json refuses a
+still or MOV (Unreadable). erase checks its quarantined files the same way (quarantine_refusals()).
 """
 import datetime, json, os, re, sys
 
@@ -93,43 +95,90 @@ def _real(p):
     return os.path.realpath(p)
 
 
-def partners(state):
-    """{real path: set of partner paths} for every Live Photo half a batch's plan.json placed: its filed
-    place (dst), its review copy (dst) and its library place once released (lib_dst). A broken plan.json is
-    skipped (it guards nothing, as it stacks nothing in the gallery)."""
+class Unreadable(ValueError):
+    """A batch's plan.json the guard could not read. It may hold the pair, so a still or MOV is refused rather
+    than let through (fail safe); the message names each plan.json."""
+
+
+def _str(v):
+    return v if isinstance(v, str) and v else None
+
+
+def _rows(plan):
+    """{rel: row} for a plan.json's dict rows with a string rel."""
+    return {p["rel"]: p for p in plan if isinstance(p, dict) and isinstance(p.get("rel"), str)}
+
+
+def links(rows):
+    """{rel: set of partner rels}, both ways, for one plan's rows ({rel: row}). A row planned before plan
+    recorded live_pair (the key is absent) is paired now by pairs() from the plan's own date, device and
+    content_id (no file is opened), so files filed before the guard are guarded too."""
+    old = {rel: r for rel, r in rows.items() if "live_pair" not in r}
+    found = pairs([dict(rel=rel, date=_str(r.get("date")), device=_str(r.get("device")),
+                        content_id=_str(r.get("content_id"))) for rel, r in old.items()]) if old else {}
     out = {}
+    for rel, r in rows.items():
+        y = found.get(rel) if rel in old else _str(r.get("live_pair"))
+        if y and y != rel and y in rows:
+            out.setdefault(rel, set()).add(y)
+            out.setdefault(y, set()).add(rel)  # both ways: a MOV whose live_pair names another still
+    return out
+
+
+def _places(r):
+    return [x for x in (r.get("dst"), r.get("lib_dst")) if isinstance(x, str) and x]
+
+
+def scan(state):
+    """(partners, broken): partners is {real path: set of partner paths} for every Live Photo half a batch's
+    plan.json placed: its filed place (dst), its review copy (dst) and its library place once released
+    (lib_dst). refile rekeys dst and lib_dst, so a pair follows a refile. broken lists each plan.json that
+    exists but cannot be read as a list of rows (the guard cannot know what pairs it held)."""
+    out, broken = {}, []
     bdir = os.path.join(state, "batches")
     try:
         names = sorted(os.listdir(bdir))
     except OSError:
-        return out
+        return out, broken
     for b in names:
         if not BATCH_RE.match(b):
             continue
+        path = os.path.join(bdir, b, "plan.json")
         try:
-            with open(os.path.join(bdir, b, "plan.json")) as f:
+            with open(path) as f:
                 plan = json.load(f)
+        except FileNotFoundError:
+            continue  # not planned yet: nothing of it is filed
         except (OSError, ValueError):
+            broken.append(path)
             continue
         if not isinstance(plan, list):
+            broken.append(path)
             continue
-        rows = {p["rel"]: p for p in plan if isinstance(p, dict) and isinstance(p.get("rel"), str)}
-        for p in rows.values():
-            q = rows.get(p.get("live_pair"))
-            if not q:
-                continue
-            mine = [x for x in (p.get("dst"), p.get("lib_dst")) if isinstance(x, str) and x]
-            theirs = [x for x in (q.get("dst"), q.get("lib_dst")) if isinstance(x, str) and x]
-            for x in mine:
+        rows = _rows(plan)
+        for rel, ys in links(rows).items():
+            theirs = [x for y in ys for x in _places(rows[y])]
+            for x in _places(rows[rel]):
                 out.setdefault(_real(x), set()).update(theirs)
-            for y in theirs:  # both ways: a MOV whose live_pair names another still still guards this one
-                out.setdefault(_real(y), set()).update(mine)
-    return out
+    return out, broken
+
+
+def partners(state):
+    """{real path: set of partner paths}: scan()'s first half."""
+    return scan(state)[0]
 
 
 def refusals(files, state):
-    """[(file, partner)] for each file whose Live Photo partner exists on disk and is not in files too."""
-    pm = partners(state)
+    """[(file, partner)] for each file whose Live Photo partner exists on disk and is not in files too.
+    Raises Unreadable when a batch's plan.json is broken and a file named is a still or a MOV: the pair it
+    may hold cannot be checked, so nothing goes until the plan is mended (or the caller splits on purpose)."""
+    pm, broken = scan(state)
+    if broken and any(kind(f) for f in files):
+        raise Unreadable(
+            f"not deleting anything: the Live Photo check cannot read {len(broken)} batch plan(s):\n"
+            + "\n".join(f"  {p}" for p in broken[:20])
+            + "\nA still or MOV named here may be half of a Live Photo listed there. Restore that plan.json "
+              "from a backup, or move it aside (that batch's files are then not guarded).")
     if not pm:
         return []
     chosen = {_real(f) for f in files}
@@ -141,15 +190,37 @@ def refusals(files, state):
     return out
 
 
-def refusal_message(hits, verb, flag=None):
-    """One plain message naming each half that would be left behind."""
+def quarantine_refusals(plan, q, quar):
+    """[(quarantined file, partner)] for each file `erase` takes from quarantine (q: quarantine.json, keyed by
+    rel; quar: its folder) whose Live Photo partner (plan: the batch's plan.json rows) is on disk outside it:
+    filed, released, or in the review folder. A partner also in quarantine is erased with it, so is no split.
+    Raises Unreadable when plan is not a list of rows."""
+    if not isinstance(plan, list):
+        raise Unreadable(f"not erasing anything: the batch's plan.json cannot be read, so the Live Photo "
+                         f"check cannot tell whether a quarantined file's other half is in the library ({quar})")
+    rows = _rows(plan)
+    out = []
+    for rel, ys in sorted(links(rows).items()):
+        if rel not in q:
+            continue
+        for y in sorted(ys):
+            if y in q:
+                continue
+            for x in dict.fromkeys(_places(rows[y])):
+                if os.path.isfile(x) and not os.path.islink(x):
+                    out.append((os.path.join(quar, rel), x))
+                    break
+    return out
+
+
+def refusal_message(hits, verb, flag=None, whole="Select both halves to delete the Live Photo whole"):
+    """One plain message naming each half that would be left behind. whole: how to delete the pair whole."""
     lines = [f"not {verb} anything: {len(hits)} of these files are half of an iPhone Live Photo "
              "(a still and its short video):"]
     lines += [f"  {os.path.basename(f)} goes with {y}" for f, y in hits[:20]]
     if len(hits) > 20:
         lines.append(f"  ... and {len(hits) - 20} more")
-    lines.append("Select both halves to delete the Live Photo whole"
-                 + (f", or pass {flag} to delete only the half you named." if flag else "."))
+    lines.append(whole + (f", or pass {flag} to delete only the half you named." if flag else "."))
     return "\n".join(lines)
 
 
