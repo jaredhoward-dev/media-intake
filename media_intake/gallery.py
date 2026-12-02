@@ -20,7 +20,7 @@ share-copy into a new folder under --share-out, default ~/Pictures/share-safe, a
 job, then that folder opened in the file manager; also on each tile and in the large view). A left sidebar holds the views with counts (/api/facets): Library, Trash
 suggestions, any tab a plugin adds (plugins.py gallery_views(), docs/plugins.md),
 the quick views Favorites, Added in the last 30 days, Possible child, Untagged, Dates to check (check-dates'
-report, datecheck.py; Fix date writes through fix-dates' code, undoable), and the Events (Event|
+report, datecheck.py; Fix date writes through fix-dates' code, undoable), On this day (on_this_day.py), and the Events (Event|
 tags; rename and merge rewrite only those, in the sidecars that have them; each shown by
 a display name kept in <state>/event-names.json, never two alike), and Places (your named places,
 places.py: Add a place here… in the large view, "probably here" for a file without GPS; the page
