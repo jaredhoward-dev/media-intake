@@ -72,6 +72,7 @@ import intake  # noqa: E402  (constants, sidecar helpers, trash_allowed, exiftoo
 import jobs  # noqa: E402  (trash / erase run as a detached job: <state>/jobs/gallery.*)
 import library_lock  # noqa: E402  (Keep, my tags, Rotate write sidecars under the library lock)
 import label  # noqa: E402  (flagged / refused: stdlib only at import)
+import on_this_day  # noqa: E402  (On this day: today's month and day in past years)
 import owner  # noqa: E402  (owner decisions: Owner|keep / not-trash / trash)
 import vlm_trash  # noqa: E402  (TRASH_MIN, junk_score, REASON_WORDS: stdlib only at import)
 import places  # noqa: E402  (My places: Place|<name>, <state>/places.json)
@@ -940,7 +941,8 @@ WORDS = {
     # filter sections and their chips
     "filter": {"kind": "Kind", "ym": "When", "project": "Project", "source": "Source", "place": "Place",
                "event": "Event", "label": "Looks like", "mine": "My tag", "review": "Flags", "ai": "Junk check",
-               "used": "Used", "added": "Added", "myplace": "My place", "dates": "Date check", "who": "Person or pet"},
+               "used": "Used", "added": "Added", "myplace": "My place", "dates": "Date check", "who": "Person or pet",
+               "day": "On this day"},
     # a tool tag's namespace, shown as "<word>: <value>" in the large view (Owner| is not shown there:
     # the Details row says "Marked Keep")
     "ns": {"Project": "Project", "Source": "Source", "Event": "Event", "Place": "Place", "Label": "Looks like",
@@ -958,7 +960,7 @@ WORDS = {
     # the sidebar views
     "view": {"lib": "Library", "sug": "Suggested junk", "fav": "Favorites",
              "recent": f"Added in the last {RECENT_DAYS} days", "child": "Possible child", "untagged": "Untagged",
-             "dates": "Dates to check", "names": "Name faces and pets"},
+             "dates": "Dates to check", "day": "On this day", "names": "Name faces and pets"},
     # Dates to check's groups: check-dates' kinds (datecheck.TITLES)
     "dates": {k: datecheck.TITLES[k] for k in datecheck.DATE_KINDS},
     # people and pets (docs/recognition.md, docs/words.md "People and pets"): per kind its sidebar heading (also
@@ -1881,6 +1883,7 @@ class App:
         counts = collections.Counter()  # the sidebar's view and option counts (whole library, not cross-filtered)
         scores = collections.Counter()  # Judged junk by junk score: the page counts those at or above its slider
         recent = time.time() - RECENT_DAYS * 86400
+        today = on_this_day.today()
         dated = self.date_findings()
         who = collections.Counter()  # People|<Name> / Pets|<Name> tags: the sidebar's People & Pets counts
         n = 0
@@ -1904,6 +1907,7 @@ class App:
             counts["suggest:lower"] += self.suggested(it, 0.0) and not self.suggested(it)
             counts["recent"] += it.get("ctime", 0) >= recent
             counts["dates"] += it["path"] in dated
+            counts["day"] += on_this_day.matches(it["date"], today)
             for k in ("project", "source", "place"):
                 if it[k]:
                     c[k][it[k]] += 1
@@ -1989,6 +1993,12 @@ class App:
         if f.get("dates"):
             fs = self.date_findings().get(it["path"])
             if not fs or (f["dates"] != "all" and f["dates"] not in {x.get("kind") for x in fs}):
+                return False
+        if f.get("day"):  # On this day: today's month and day in a past year (on_this_day.py)
+            try:
+                if not on_this_day.matches(it["date"], on_this_day.target(f["day"])):
+                    return False
+            except ValueError:
                 return False
         if f.get("kind") in ("photo", "video") and it["media"] != f["kind"]:
             return False
@@ -4082,6 +4092,7 @@ dl.dt dd{margin:0;word-break:break-word}
   <button type="button" class="nv" data-v="child" title="Possible child"><svg class="ic"><use href="#i-child"/></svg><span class="lbl">Possible child</span><span class="rl" aria-hidden="true">Child</span><span class="ct" id="c-child"></span></button>
   <button type="button" class="nv" data-v="untagged" title="Untagged"><svg class="ic"><use href="#i-tag"/></svg><span class="lbl">Untagged</span><span class="rl" aria-hidden="true">No tags</span><span class="ct" id="c-untagged"></span></button>
   <button type="button" class="nv" data-v="dates" title="Dates to check"><svg class="ic"><use href="#i-cal"/></svg><span class="lbl">Dates to check</span><span class="rl" aria-hidden="true">Dates</span><span class="ct" id="c-dates"></span></button>
+  <button type="button" class="nv" data-v="day" title="On this day: taken on today's date in past years"><svg class="ic"><use href="#i-cal"/></svg><span class="lbl">On this day</span><span class="rl" aria-hidden="true">This day</span><span class="ct" id="c-day"></span></button>
   <div id="evsec"><div class="nvhead">Events</div><div id="evlist"></div></div>
   <div id="plsec"><div class="nvhead">Places</div><div id="pllist"></div></div>
   <div id="recsec" hidden><div class="nvhead">People &amp; Pets</div><p id="rechint" class="rechint" hidden><span>Click a name to see its photos; its <svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg><span class="vh">pencil</span> button renames it.</span><button type="button" class="link" id="rechintx">Got it</button></p><div id="reclist"></div>
@@ -4222,7 +4233,7 @@ let F={aimin:"0.7"};
 // Suggested junk's own narrowing (the bar above its grid): Why (a reason) and the vision check's Junk score floor
 const JLINE="0.7",JMINS=[["0.9","0.9 or more"],["0.8","0.8 or more"],[JLINE,"0.7 or more (default)"],["0.5","0.5 or more"],["0.3","0.3 or more"],["0","Any score"]];
 let J={why:"",min:JLINE};
-const ACTIVE=["kind","ym","project","source","place","myplace","event","label","mine","review","ai","used","added","dates","who"];
+const ACTIVE=["kind","ym","project","source","place","myplace","event","label","mine","review","ai","used","added","dates","who","day"];
 // internal names -> the words shown: gallery.py WORDS, the one place (no Owner|, Review|, Label| in the page's text)
 const WORDS=__WORDS__;
 const NAMES=WORDS.filter;
@@ -4251,7 +4262,7 @@ function monthName(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLoca
 function monthOnly(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLocaleString(undefined,{month:"long"})}
 function chipVal(k){const v=F[k];if(k==="kind")return v==="photo"?"Photos":"Videos";if(k==="ym")return v.length===4?v:monthName(v);if(k==="review")return REVIEW[v]||v;
  if(k==="ai")return v==="trash"?WORDS.score+" ≥ "+(+F.aimin||0).toFixed(2):AIV[v]||v;if(k==="used")return v==="used"?"in a post":(F.days?"not in "+F.days+" days":"never");
- if(k==="added")return "last "+v+" days";if(k==="myplace")return plName(v);if(k==="dates")return v==="all"?"all":WORDS.dates[v]||v;if(k==="who")return whoName(v);if(k==="event")return evLabel(v);return v}
+ if(k==="added")return "last "+v+" days";if(k==="myplace")return plName(v);if(k==="dates")return v==="all"?"all":WORDS.dates[v]||v;if(k==="day")return v==="today"?"today":v;if(k==="who")return whoName(v);if(k==="event")return evLabel(v);return v}
 // ---------------------------------------------------------------- sidebar: layout
 const mqPhone=matchMedia("(max-width:760px)");let railPref=LS.get("rail","0")==="1",drawer=false;
 function layout(){const ph=mqPhone.matches,col=ph?!drawer:railPref;document.body.classList.toggle("collapsed",col);document.body.classList.toggle("overlay",ph&&drawer);
@@ -4345,7 +4356,7 @@ async function loadFacets(tries){facets=await api("/api/facets");const fc=facets
  $("#ck-all").textContent=fmt(facets.total);$("#ck-photo").textContent=fmt(c["kind:photo"]);$("#ck-video").textContent=fmt(c["kind:video"]);
  $("#c-lib").textContent=fmt(facets.total);$("#c-sug").textContent=fmt(c.suggest);$("#c-recent").textContent=fmt(c.recent);$("#c-fav").textContent=fmt(c["review:favorite"]);
  $('.nv[data-v=sug]').title=WORDS.view.sug+": the vision check's junk verdicts, files tagged as junk and copies of photos you trashed"+(c["suggest:lower"]?" ("+fmt(c["suggest:lower"])+" more with a lower junk score inside)":"");
- $("#c-child").textContent=fmt(c["review:child-in-shot"]);$("#c-untagged").textContent=fmt(c["review:untagged"]);$("#c-dates").textContent=fmt(c.dates||0);
+ $("#c-child").textContent=fmt(c["review:child-in-shot"]);$("#c-untagged").textContent=fmt(c["review:untagged"]);$("#c-dates").textContent=fmt(c.dates||0);$("#c-day").textContent=fmt(c.day||0);
  $('.nv[data-v=recent]').title=WORDS.view.recent+" (by when each file was filed, not when it was taken)";
  const h=$("#qhint");h.replaceChildren();h.hidden=!facets.search;
  if(facets.search){const checking=/^checking/.test(facets.search);const d=el("details"),s=el("summary",null,checking?"Checking the search model…":"Semantic search off: tags and names only");
@@ -4601,7 +4612,7 @@ async function renderNames(keep,after,single,aname){const P=$("#plugin"),g=++rge
 // ---------------------------------------------------------------- filter state
 function setF(k,v){if(v)F[k]=v;else delete F[k];simId=null;if(plugView()){setView("lib");return}syncUI();reset()}
 function clearAll(){F={aimin:F.aimin||"0.7"};$("#q").value="";simId=null;syncUI();reset()}
-function navActive(){if(view!=="lib")return view;const a=activeKeys();if(a.length===1&&!$("#q").value.trim()&&simId===null){if(F.event)return "ev";if(F.myplace)return "pl";if(F.who)return "who";if(F.added)return "recent";if(F.review==="favorite")return "fav";if(F.review==="child-in-shot")return "child";if(F.review==="untagged")return "untagged";if(F.dates)return "dates"}return "lib"}
+function navActive(){if(view!=="lib")return view;const a=activeKeys();if(a.length===1&&!$("#q").value.trim()&&simId===null){if(F.event)return "ev";if(F.myplace)return "pl";if(F.who)return "who";if(F.added)return "recent";if(F.review==="favorite")return "fav";if(F.review==="child-in-shot")return "child";if(F.review==="untagged")return "untagged";if(F.dates)return "dates";if(F.day)return "day"}return "lib"}
 function syncUI(){$$("button[data-k]").forEach(b=>b.setAttribute("aria-pressed",String((F[b.dataset.k]||"")===b.dataset.val)));
  $$(".fs").forEach(s=>{const k=SECKEY[s.dataset.s]||s.dataset.s;s.querySelector(".fs-v").textContent=F[k]?chipVal(k):""});
  const n=activeKeys().length;$("#clear").hidden=!n;$("#clear").textContent=`Clear filters (${n})`;$("#rbadge").hidden=!n;$("#rbadge").textContent=n;
@@ -4647,7 +4658,7 @@ function listState(kind,head,o){o=o||{};const d=el("div","state"+(kind==="error"
  if(o.act){const b=el("button","btn",o.act.label);b.type="button";b.onclick=o.act.fn;d.append(b)}$("#list").replaceChildren(d);return d}
 function loadingState(){const d=listState("loading"),p=el("p"),sp=el("span","spin");sp.setAttribute("aria-hidden","true");p.append(sp,"Loading your library…");d.append(p);
  $("#main").setAttribute("aria-busy","true")}
-const QUICK=["fav","recent","child","untagged","dates","ev","pl","who"];
+const QUICK=["fav","recent","child","untagged","dates","day","ev","pl","who"];
 function emptyState(note){const q=$("#q").value.trim(),nf=activeKeys().length,na=navActive();
  if(simId!==null)return listState("none",note||"No photos look like this one.",{act:{label:"Back to the "+TITLES.lib.toLowerCase(),fn:()=>{simId=null;syncUI();reset()}}});
  if(facets&&facets.total===0)return listState("none","Your library is empty.",{lines:["To add photos and videos, run these in a terminal, with the folder they are in:"],
@@ -4682,10 +4693,10 @@ async function more(){if(loading||done||failed||plugView())return;loading=true;c
 let junkSeen=null;
 function paintCount(){const jk=view==="sug"?junkSeen:null;$("#count").textContent=jk&&jk.unfiltered!==total?fmt(jk.unfiltered)+" suggested, "+fmt(total)+" shown with your filters"
  :fmt(total)+(total===1?" item":" items")+(view==="sug"?" suggested":"")}
-function groupKey(it){if(F.dates&&it.dq&&view==="lib")return it.dq;return ranked?(view==="sug"?"Most likely junk first":"Best matches first"):it.mo}
+function groupKey(it){if(F.dates&&it.dq&&view==="lib")return it.dq;if(F.day&&!ranked&&view==="lib")return it.d.slice(0,4);return ranked?(view==="sug"?"Most likely junk first":"Best matches first"):it.mo}
 function render(start){const L=$("#list");let sec=L.lastElementChild,g=sec&&sec.querySelector(".grid"),gk=sec?sec.dataset.k:null;
  for(let n=start;n<items.length;n++){const it=items[n],k=groupKey(it);
-  if(k!==gk){sec=el("section");sec.dataset.k=k;sec.append(el("h2","month",ranked?k:monthName(k)));g=el("div","grid");sec.append(g);L.append(sec);gk=k}
+  if(k!==gk){sec=el("section");sec.dataset.k=k;sec.append(el("h2","month",ranked||k.length===4?k:monthName(k)));g=el("div","grid");sec.append(g);L.append(sec);gk=k}
   g.append(tile(it,n))}$("#helpb").hidden=helpGone||!items.some(i=>i.b!=null);if(allSel&&!allSel.all)allSel=null;paintSel();if(mq)mqFrame()}
 /* Bursts (bursts.py, server side): the listed shots of one burst follow one another, the cover (it.bc) first.
    A closed stack shows only its cover; a shot of a closed stack is never selected, shown or stepped to. */
@@ -5251,7 +5262,7 @@ function setView(v){view=v;simId=null;sugFocus=v==="sug";document.body.dataset.v
 $$(".nv[data-v]").forEach(b=>b.onclick=()=>{const v=b.dataset.v;
  if(v==="lib"){if(QUICK.includes(navActive()))F={aimin:F.aimin};setView("lib")}
  else if(v==="sug"||v.startsWith("p-")||v==="names"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};setView(v)}
- else{F={aimin:F.aimin};if(v==="recent")F.added=String((facets&&facets.recent_days)||30);if(v==="child")F.review="child-in-shot";if(v==="untagged")F.review="untagged";if(v==="fav")F.review="favorite";if(v==="dates")F.dates="all";$("#q").value="";setView("lib")}
+ else{F={aimin:F.aimin};if(v==="recent")F.added=String((facets&&facets.recent_days)||30);if(v==="child")F.review="child-in-shot";if(v==="untagged")F.review="untagged";if(v==="fav")F.review="favorite";if(v==="dates")F.dates="all";if(v==="day")F.day="today";$("#q").value="";setView("lib")}
  if(mqPhone.matches&&drawer){drawer=false;layout()}});
 let qt=null;$("#q").oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{simId=null;syncUI();reset()},500)};
 $("#close").onclick=()=>{confirmBox("Stop the gallery server?",["The page stops working until you run media-intake gallery again. A Trash, Erase or Share that is already running keeps going on its own."],false,
