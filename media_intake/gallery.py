@@ -24,7 +24,8 @@ report, datecheck.py; Fix date writes through fix-dates' code, undoable), On thi
 tags; rename and merge rewrite only those, in the sidecars that have them; each shown by
 a display name kept in <state>/event-names.json, never two alike), and Places (your named places,
 places.py: Add a place here… in the large view, "probably here" for a file without GPS; the page
-never gets a coordinate, docs/places.md); then
+never gets a coordinate, docs/places.md) with the Map (map_view.py: the GPS points as dots on a plain SVG,
+no map tiles, nothing fetched; a dot opens its items, the bbox filter); then
 search, the filters and Keyboard shortcuts; its right edge drags (or arrow keys) to a
 width kept per browser. Bursts (bursts.py over the plan entries intake wrote) show in
 the timeline as one stack per burst: a cover with a count badge, X opens or closes it,
@@ -77,6 +78,7 @@ import on_this_day  # noqa: E402  (On this day: today's month and day in past ye
 import owner  # noqa: E402  (owner decisions: Owner|keep / not-trash / trash)
 import vlm_trash  # noqa: E402  (TRASH_MIN, junk_score, REASON_WORDS: stdlib only at import)
 import places  # noqa: E402  (My places: Place|<name>, <state>/places.json)
+import map_view  # noqa: E402  (the Map view: GPS points on a plain SVG, no tiles; the bbox= filter)
 import plugins  # noqa: E402  (extra tabs: gallery_views())
 import text_search  # noqa: E402  (Text in photos: search --text's code, stdlib only)
 import recog  # noqa: E402  (people and pets: the store, names, suggestions, crops; numpy only when used)
@@ -953,7 +955,7 @@ WORDS = {
     "filter": {"kind": "Kind", "ym": "When", "project": "Project", "source": "Source", "place": "Place",
                "event": "Event", "label": "Looks like", "mine": "My tag", "review": "Flags", "ai": "Junk check",
                "used": "Used", "added": "Added", "myplace": "My place", "dates": "Date check", "who": "Person or pet",
-               "day": "On this day", "space": "Free up space", "album": "Album"},
+               "day": "On this day", "space": "Free up space", "album": "Album", "bbox": "Map"},
     # Free up space's sections (the space filter's values), as its page and the filter chip name them
     "space": {"videos": "Largest videos", "copies": "Exact copies", "near": "Near-copies kept in the library"},
     # a tool tag's namespace, shown as "<word>: <value>" in the large view (Owner| is not shown there:
@@ -973,7 +975,7 @@ WORDS = {
     # the sidebar views
     "view": {"lib": "Library", "sug": "Suggested junk", "space": "Free up space", "fav": "Favorites",
              "recent": f"Added in the last {RECENT_DAYS} days", "child": "Possible child", "untagged": "Untagged",
-             "dates": "Dates to check", "day": "On this day", "names": "Name faces and pets"},
+             "dates": "Dates to check", "day": "On this day", "names": "Name faces and pets", "map": "Map"},
     # Dates to check's groups: check-dates' kinds (datecheck.TITLES)
     "dates": {k: datecheck.TITLES[k] for k in datecheck.DATE_KINDS},
     # people and pets (docs/recognition.md, docs/words.md "People and pets"): per kind its sidebar heading (also
@@ -2055,6 +2057,8 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
             return False
         if f.get("myplace") and f.get("_myplace") not in it["myplaces"]:  # listing() resolved the id to its name
             return False
+        if f.get("bbox") and not map_view.inside_box(it["gps"], f["bbox"]):  # a cluster on the Map
+            return False
         if f.get("label") and f["label"] not in it["labels"]:
             return False
         if f.get("mine") and f["mine"] not in it["mine"]:
@@ -2507,6 +2511,16 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
             if quiet:
                 return None
             raise RuntimeError(str(e)) from None
+
+    def map_data(self):
+        """The Map view (map_view.build): the live items' GPS points clustered on a plain SVG, your places as
+        labelled markers, and how many items have no location. Screen positions only, never a coordinate."""
+        with self.lock:
+            live = [it for it in self.items if not it["gone"]]
+        st = self.place_store(quiet=True)
+        mine = [(p["name"], p["lat"], p["lon"]) for p in st.places.values()] if st else []
+        return dict(map_view.build([it["gps"] for it in live if it["gps"] is not None], mine),
+                    without=sum(it["gps"] is None for it in live))
 
     def my_places(self):
         """([dict(id, name, n)] for the sidebar, most files first; "" or why they can't be read)."""
@@ -3299,6 +3313,9 @@ class Handler(R.Handler):
         elif path == "/api/list":
             app.sync()
             self.json(200, app.listing(f))
+        elif path == "/api/map":  # the Map view: dots on a plain SVG, nothing fetched from anywhere (map_view.py)
+            app.sync()
+            self.json(200, app.map_data())
         elif path == "/api/space":  # Free up space: the report's sections (read-only; the grid acts on them)
             app.sync()
             self.json(200, app.space())
@@ -4017,6 +4034,12 @@ dl.dt dd{margin:0;word-break:break-word}
  #vclose{position:fixed;top:8px;right:8px;z-index:6;width:44px;height:44px;background:rgba(0,0,0,.6);color:#fff}}
 
 /* ---------------------------------------------------------------- Free up space (in #plugin): read-only sections */
+#map{padding:16px 24px 40px;display:flex;flex-direction:column;gap:10px}#map h2{margin:0;font-size:20px}#map p{margin:0}
+#map svg{width:100%;height:auto;max-height:75vh;border:1px solid var(--line);border-radius:8px}
+#map .mbg{fill:transparent}#map .mgl{stroke:currentColor;stroke-opacity:.15;stroke-width:1}#map .mgt{fill:currentColor;fill-opacity:.6;font-size:12px}
+#map .mcl{cursor:pointer}#map .mcl circle{fill:var(--acc);fill-opacity:.75;stroke:var(--panel);stroke-width:1.5}#map .mcl:hover circle,#map .mcl:focus circle{fill-opacity:1}
+#map .mcl:focus{outline:none}#map .mcl:focus-visible circle{stroke:currentColor;stroke-width:3}#map .mcl text{fill:var(--panel);font-size:11px;font-weight:600;text-anchor:middle;pointer-events:none}
+#map .mpl path{fill:#d9480f;stroke:var(--panel);stroke-width:1}#map .mpl text{fill:currentColor;font-size:13px;font-weight:600;paint-order:stroke;stroke:var(--panel);stroke-width:3px}
 #space{padding:16px 24px 40px;max-width:760px;display:flex;flex-direction:column;gap:14px}
 #space h2{margin:0;font-size:20px}#space p{margin:0}
 .spsec{padding:12px 14px;background:var(--card);border-radius:10px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
@@ -4204,7 +4227,7 @@ dl.dt dd{margin:0;word-break:break-word}
   <button type="button" class="nv" data-v="day" title="On this day: taken on today's date in past years"><svg class="ic"><use href="#i-cal"/></svg><span class="lbl">On this day</span><span class="rl" aria-hidden="true">This day</span><span class="ct" id="c-day"></span></button>
   <div id="evsec"><div class="nvhead">Events</div><div id="evlist"></div></div>
   <div id="alsec"><div class="nvhead">Albums</div><div id="allist"></div></div>
-  <div id="plsec"><div class="nvhead">Places</div><div id="pllist"></div></div>
+  <div id="plsec"><div class="nvhead">Places</div><button type="button" class="nv" data-v="map" title="Map: where your photos were taken (no map tiles, nothing fetched)"><svg class="ic"><use href="#i-pin"/></svg><span class="lbl">Map</span><span class="rl" aria-hidden="true">Map</span></button><div id="pllist"></div></div>
   <div id="recsec" hidden><div class="nvhead">People &amp; Pets</div><p id="rechint" class="rechint" hidden><span>Click a name to see its photos; its <svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg><span class="vh">pencil</span> button renames it.</span><button type="button" class="link" id="rechintx">Got it</button></p><div id="reclist"></div>
    <button type="button" class="nv" data-v="names" title="Name faces &amp; pets"><svg class="ic"><use href="#i-face"/></svg><span class="lbl">Name faces &amp; pets</span><span class="rl" aria-hidden="true">Names</span><span class="ct" id="c-names"></span></button></div>
   <button type="button" class="nv railonly" id="rsearch" title="Search (/)"><svg class="ic"><use href="#i-search"/></svg><span class="vh">Search</span><span class="rl" aria-hidden="true">Search</span></button>
@@ -4348,7 +4371,7 @@ let F={aimin:"0.7"};
 // Suggested junk's own narrowing (the bar above its grid): Why (a reason) and the vision check's Junk score floor
 const JLINE="0.7",JMINS=[["0.9","0.9 or more"],["0.8","0.8 or more"],[JLINE,"0.7 or more (default)"],["0.5","0.5 or more"],["0.3","0.3 or more"],["0","Any score"]];
 let J={why:"",min:JLINE};
-const ACTIVE=["kind","ym","project","source","place","myplace","event","album","label","mine","review","ai","used","added","dates","who","day","space"];
+const ACTIVE=["kind","ym","project","source","place","myplace","event","album","label","mine","review","ai","used","added","dates","who","day","space","bbox"];
 // internal names -> the words shown: gallery.py WORDS, the one place (no Owner|, Review|, Label| in the page's text)
 const WORDS=__WORDS__;
 const NAMES=WORDS.filter;
@@ -4365,7 +4388,7 @@ function plainTag(t){if(Object.prototype.hasOwnProperty.call(WORDS.tag,t))return
  return (WORDS.ns[ns]||ns)+": "+v.split("|").join(" › ")}
 VIEWS.forEach(v=>{TITLES["p-"+v.id]=v.title});
 const activeKeys=()=>ACTIVE.filter(k=>F[k]);
-const plugView=()=>view.startsWith("p-")||view==="names"||view==="space";  // not the grid: a plugin's tab, naming faces and pets, or Free up space
+const plugView=()=>view.startsWith("p-")||view==="names"||view==="space"||view==="map";  // not the grid: a plugin's tab, naming faces and pets, Free up space or the Map
 async function api(path,body){const o={credentials:"same-origin"};if(body!==undefined){o.method="POST";o.headers={"Content-Type":"application/json","X-CSRF":CSRF};o.body=JSON.stringify(body)}
  const r=await fetch(path,o);let j={};try{j=await r.json()}catch(e){}
  if(!r.ok){const er=new Error(j.error||("HTTP "+r.status));er.busy=!!j.busy;er.status=r.status;throw er}return j}
@@ -4377,7 +4400,7 @@ function monthName(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLoca
 function monthOnly(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLocaleString(undefined,{month:"long"})}
 function chipVal(k){const v=F[k];if(k==="kind")return v==="photo"?"Photos":"Videos";if(k==="ym")return v.length===4?v:monthName(v);if(k==="review")return REVIEW[v]||v;
  if(k==="ai")return v==="trash"?WORDS.score+" ≥ "+(+F.aimin||0).toFixed(2):AIV[v]||v;if(k==="used")return v==="used"?"in a post":(F.days?"not in "+F.days+" days":"never");
- if(k==="added")return "last "+v+" days";if(k==="myplace")return plName(v);if(k==="dates")return v==="all"?"all":WORDS.dates[v]||v;if(k==="day")return v==="today"?"today":v;if(k==="space")return WORDS.space[v]||v;if(k==="who")return whoName(v);if(k==="event")return evLabel(v);return v}
+ if(k==="added")return "last "+v+" days";if(k==="myplace")return plName(v);if(k==="dates")return v==="all"?"all":WORDS.dates[v]||v;if(k==="day")return v==="today"?"today":v;if(k==="space")return WORDS.space[v]||v;if(k==="bbox")return "an area you picked";if(k==="who")return whoName(v);if(k==="event")return evLabel(v);return v}
 // ---------------------------------------------------------------- sidebar: layout
 const mqPhone=matchMedia("(max-width:760px)");let railPref=LS.get("rail","0")==="1",drawer=false;
 function layout(){const ph=mqPhone.matches,col=ph?!drawer:railPref;document.body.classList.toggle("collapsed",col);document.body.classList.toggle("overlay",ph&&drawer);
@@ -5458,6 +5481,25 @@ async function renderSpace(P){const g=++sgen;P.append(el("p","empty","Measuring 
  sec("junk",WORDS.view.sug,plural(k.files,"file")+" at the default Junk score: "+k.size+".","Open "+WORDS.view.sug,k.files?()=>{J={why:"",min:JLINE};setView("sug")}:null);
  sec("review","Review folders",plural(r.files,"file")+" (near-duplicates and junk) set aside, "+r.size+". They are not in the library; each batch's folder is freed in a terminal:",null,null,r.list.map(b=>["media-intake purge-review "+b.batch+" --yes",b.size]));
  sec("cache","Gallery cache",plural(ca.thumbnails.files,"thumbnail")+" and "+fmt(px)+" video "+(px===1?"proxy":"proxies")+", "+ca.size+". prune-cache would free "+ca.prune_size+" ("+plural(ca.prune.files,"file")+" nothing shows any more):",null,null,[["media-intake prune-cache",""]])}
+// ---------------------------------------------------------------- Map (GET /api/map, map_view.py)
+/* Where your photos were taken, on a plain SVG: a graticule, dots sized by count, your places as labels. No map tiles
+   and nothing fetched (the CSP allows only this server). A dot opens its items in the grid (the bbox filter, a chip). */
+let mgen=0;
+function mapOpen(box){F={aimin:F.aimin,bbox:box};$("#q").value="";setView("lib")}
+async function renderMap(P){const g=++mgen;P.append(el("p","empty","Drawing the map…"));let j;
+ try{j=await api("/api/map")}catch(e){if(g===mgen&&view==="map")P.replaceChildren(el("p","warn","The map didn't load: "+e.message));return}
+ if(g!==mgen||view!=="map")return;const box=el("div");box.id="map";P.replaceChildren(box);
+ box.append(el("h2",null,WORDS.view.map),el("p",null,plural(j.n,"item")+" with a location"+(j.without?"; "+fmt(j.without)+" without one aren't shown":"")+". Drawn from your files' own GPS on this computer: no map tiles, nothing is fetched. Click a dot to see its items."));
+ if(!j.n){box.append(el("p","empty","No photo or video in the library has a location."));return}
+ const NS=document.querySelector("svg").namespaceURI,s=document.createElementNS(NS,"svg");s.setAttribute("viewBox","0 0 "+j.width+" "+j.height);s.setAttribute("role","group");s.setAttribute("aria-label","Map of where your photos and videos were taken");
+ const mk=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);(p||s).append(e);return e},txt=(e,t)=>{e.textContent=t;return e};
+ mk("rect",{class:"mbg",x:0,y:0,width:j.width,height:j.height});
+ j.grid.forEach(l=>{mk("line",{class:"mgl",x1:l.x1,y1:l.y1,x2:l.x2,y2:l.y2});txt(mk("text",{class:"mgt",x:l.tx,y:l.ty}),l.label)});
+ j.places.forEach(p=>{const a=mk("g",{class:"mpl"});mk("path",{d:"M"+p.x+" "+p.y+"l-6 -14h12z"},a);txt(mk("text",{x:p.x+8,y:p.y-8},a),p.name)});
+ j.clusters.forEach(c=>{const a=mk("g",{class:"mcl",tabindex:"0",role:"button","aria-label":"Show the "+plural(c.n,"item")+" here"});txt(mk("title",{},a),plural(c.n,"item"));mk("circle",{cx:c.x,cy:c.y,r:c.r},a);
+  if(c.n>1)txt(mk("text",{x:c.x,y:c.y,dy:"0.35em"},a),c.n>999?Math.round(c.n/1000)+"k":String(c.n));
+  a.onclick=()=>mapOpen(c.box);a.onkeydown=ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();mapOpen(c.box)}}});
+ box.append(s)}
 // ---------------------------------------------------------------- views (plugin tabs go in the sidebar, after the built-in ones)
 VIEWS.forEach(v=>{const b=el("button","nv");b.type="button";b.dataset.v="p-"+v.id;b.title=v.title;b.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-plug"/></svg>');const rl=el("span","rl",v.title);rl.setAttribute("aria-hidden","true");b.append(el("span","lbl",v.title),rl);$("#ptabs").append(b)});
 function setView(v){view=v;simId=null;sugFocus=v==="sug";document.body.dataset.view=v;const plug=plugView();
@@ -5465,12 +5507,13 @@ function setView(v){view=v;simId=null;sugFocus=v==="sug";document.body.dataset.v
  if(plug){sel.clear();paintSel();$("#count").textContent="";setNote("");$("#helpb").hidden=true;syncUI();const id=v.slice(2),P=$("#plugin"),pv=window.mediaIntakeViews[id];P.replaceChildren();
   if(v==="names"){RV.show=RV.show||"todo";renderNames();return}
   if(v==="space"){renderSpace(P);return}
+  if(v==="map"){renderMap(P);return}
   if(!pv||typeof pv.render!=="function"){P.append(el("p","warn","Plugin view "+id+" has no render()"));return}
   pv.render(P,{el,api:(p,b)=>api("/plugin/"+id+"/"+p,b),media:p=>"/plugin/"+id+"/media/"+p})}
  else{syncUI();reset()}}
 $$(".nv[data-v]").forEach(b=>b.onclick=()=>{const v=b.dataset.v;
  if(v==="lib"){if(QUICK.includes(navActive()))F={aimin:F.aimin};setView("lib")}
- else if(v==="sug"||v.startsWith("p-")||v==="names"||v==="space"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};setView(v)}
+ else if(v==="sug"||v.startsWith("p-")||v==="names"||v==="space"||v==="map"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};setView(v)}
  else{F={aimin:F.aimin};if(v==="recent")F.added=String((facets&&facets.recent_days)||30);if(v==="child")F.review="child-in-shot";if(v==="untagged")F.review="untagged";if(v==="fav")F.review="favorite";if(v==="dates")F.dates="all";if(v==="day")F.day="today";$("#q").value="";setView("lib")}
  if(mqPhone.matches&&drawer){drawer=false;layout()}});
 $("#qtext").onchange=()=>{if($("#q").value.trim()&&simId===null){syncUI();reset()}};
