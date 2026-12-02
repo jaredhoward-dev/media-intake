@@ -25,6 +25,7 @@ scan() reads every batch's plan.json for the deletion guard (refusals()): trash 
 delete one half of a pair while the other half stays on disk, unless the caller splits it on purpose. A plan
 from before live_pair was recorded is paired from its own rows (links()); a broken plan.json refuses a
 still or MOV (Unreadable). erase checks its quarantined files the same way (quarantine_refusals()).
+library_groups() reads the same records for the gallery, which shows a pair as one tile (docs/gallery.md).
 """
 import datetime, json, os, re, sys
 
@@ -166,6 +167,36 @@ def scan(state):
 def partners(state):
     """{real path: set of partner paths}: scan()'s first half."""
     return scan(state)[0]
+
+
+def library_groups(paths, state):
+    """{path: [its partners among paths]} for the gallery: each Live Photo half in paths (a library file) and
+    the other halves of its pair that are in paths too, from the same plan.json records as the deletion guard
+    (partners(); refile rekeys them, so a pair survives filing and re-filing). A MOV that pairs a HEIC and its
+    JPG export makes one group of three. A half alone in paths is in no group. Matched by real path; no file
+    is opened."""
+    pm = partners(state)
+    if not pm:
+        return {}
+    real = {}
+    for p in paths:
+        real.setdefault(_real(p), p)
+    out, seen = {}, set()
+    for rp in real:
+        if rp in seen or rp not in pm:
+            continue
+        comp, todo = set(), [rp]
+        while todo:
+            x = todo.pop()
+            if x not in comp:
+                comp.add(x)
+                todo.extend(_real(y) for y in pm.get(x, ()))
+        seen |= comp
+        mem = sorted(real[x] for x in comp if x in real)
+        if len(mem) > 1:
+            for m in mem:
+                out[m] = [y for y in mem if y != m]
+    return out
 
 
 def refusals(files, state):

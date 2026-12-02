@@ -257,7 +257,21 @@ def scan_library(missed=None):
         load_sidecar(it)
     items.sort(key=lambda it: (it["date"], it["path"]), reverse=True)
     attach_bursts(items, index)
+    attach_live(items)
     return items, skipped
+
+
+def attach_live(items, state=None):
+    """Give every item `live`: the indexes of the other halves of its iPhone Live Photo among items (the still
+    and its MOV, live_photos.library_groups over the plan.json records, the deletion guard's source), else [];
+    and `live_hide`: True on a MOV whose still is an item, so the still's tile stands for both. No file is
+    opened. Returns the number of items in a pair."""
+    by = {it["path"]: n for n, it in enumerate(items)}
+    gs = intake.live_photos.library_groups(list(by), state or STATE)
+    for it in items:
+        it["live"] = [by[p] for p in gs.get(it["path"], ())]
+        it["live_hide"] = it.get("media") == "video" and any(items[j].get("media") == "photo" for j in it["live"])
+    return sum(1 for it in items if it["live"])
 
 
 # ---------------------------------------------------------------- burst stacks
@@ -1751,6 +1765,33 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
     def live(self, i):
         return 0 <= i < len(self.items) and not self.items[i]["gone"]
 
+    # Live Photos (attach_live): one tile per pair, the still's; Trash, Erase, Share and Keep take both halves
+    def live_hidden(self, it):
+        """A Live Photo's MOV while its still is in the library: never a tile, a count or a match of its own."""
+        return bool(it.get("live_hide")) and any(self.live(j) and self.items[j]["media"] == "photo"
+                                                 for j in it.get("live", ()))
+
+    def live_video(self, it):
+        """The id of a still's Live Photo MOV that is in the library, else None."""
+        if it["media"] != "photo":
+            return None
+        return next((j for j in it.get("live", ()) if self.live(j) and self.items[j]["media"] == "video"), None)
+
+    def with_live(self, ids):
+        """ids (from targets) and the other halves, live and on disk, of every Live Photo among them, so an action
+        on a tile never leaves one half behind (live_photos.refusals)."""
+        out, have = list(ids), set(ids)
+        for i in ids:
+            for j in self.items[i].get("live", ()):
+                if j not in have and self.live(j) and os.path.isfile(self.items[j]["path"]):
+                    out.append(j)
+                    have.add(j)
+        return out
+
+    def tiles(self, ids):
+        """How many tiles ids are: a Live Photo pair counts once."""
+        return sum(1 for i in ids if not self.live_hidden(self.items[i]))
+
     def sha_of(self, it):
         if not it.get("sha"):
             it["sha"] = intake.sha256(it["path"])
@@ -1889,6 +1930,12 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         it.pop("nothumb", None)
 
     def summary(self, i, it):
+        row = self._summary(i, it)
+        if self.live_video(it) is not None:
+            row["lp"] = True  # a Live Photo: the tile's "Live" badge; Trash, Erase, Share and Keep take its MOV too
+        return row
+
+    def _summary(self, i, it):
         return dict(id=i, m=it["media"], d=it["date"], mo=it["date"][:7], n=os.path.basename(it["path"]),
                     c=it["ai_trash"], r=it["ai_why"], f=[t[7:] for t in it["tags"] if t in ("Review|maybe-trash", "Review|child-in-shot")]
                     + (["kept"] if it["kept"] else []) + (["trashed copy"] if it["trashed"] else [])
@@ -1926,7 +1973,15 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
                     used=it["used"], kept=it["kept"], fav=it["fav"], has_xmp=it["has_xmp"],
                     heic=it["ext"] in R.CONVERT_IMG and it["show"] == "none",  # no pillow-heif: a thumbnail only
                     gps=it["gps"] is not None, myplaces=it["myplaces"], probably=self.probably(i),
-                    who=self.who(it, appear))
+                    who=self.who(it, appear), live=self.live_detail(it))
+
+    def live_detail(self, it):
+        """The large view's Play Live: a still's Live Photo MOV ({id, src, name}), else None."""
+        j = self.live_video(it)
+        if j is None:
+            return None
+        mv = self.items[j]
+        return dict(id=j, src=f"/m/{j}" if mv["show"] == "video" else None, name=os.path.basename(mv["path"]))
 
     def facets(self):
         c = {k: collections.Counter() for k in ("project", "source", "event", "place", "label", "month", "mine", "album")}
@@ -1938,7 +1993,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         who = collections.Counter()  # People|<Name> / Pets|<Name> tags: the sidebar's People & Pets counts
         n = 0
         for it in self.items:
-            if it["gone"]:
+            if it["gone"] or self.live_hidden(it):  # a Live Photo counts once, as its still
                 continue
             n += 1
             t = it["tags"]
@@ -2187,7 +2242,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
             junk = None
             if f.get("view") == "suggest":
                 junk = self.junk_summary([i for i in ids if self.live(i)], f)
-            ids = [i for i in ids if self.live(i) and self.matches(self.items[i], f)]
+            ids = [i for i in ids if self.live(i) and not self.live_hidden(self.items[i]) and self.matches(self.items[i], f)]
             if f.get("view") == "suggest":
                 ids.sort(key=lambda i: self.junk_rank(self.items[i]))
                 ranked = True
@@ -2251,7 +2306,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         out = self.listing(dict(f, offset="0", limit=str(MAX_TARGETS)), most=MAX_TARGETS)
         if out["total"] > MAX_TARGETS:
             return dict(total=out["total"], items=[], too_many=True, most=MAX_TARGETS)
-        keep = ("id", "n", "f", "fav", "b", "bc")
+        keep = ("id", "n", "f", "fav", "b", "bc", "lp")
         return dict(total=out["total"], items=[{k: r[k] for k in keep if k in r} for r in out["items"]],
                     too_many=False, most=MAX_TARGETS)
 
@@ -2422,7 +2477,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
 
     def keep(self, ids):
         with self.writing("keep"), self.lock:
-            ids = self.targets(ids)
+            ids = self.with_live(self.targets(ids))
             before = self.snapshots(ids)
             blocks = []
             for i in ids:
@@ -2435,7 +2490,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
             self.run_exiftool(blocks)
             self.refresh(ids)
             # Owner|keep + Owner|not-trash added; Review|maybe-trash and Owner|trash removed (docs/gallery.md)
-            n = len(ids)
+            n = self.tiles(ids)
             return self.journal("keep", before, f"Kept {n}. {'It' if n == 1 else 'They'} won't be suggested "
                                                 "as junk again.")
 
@@ -3078,7 +3133,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         if confirm is not True:
             raise ValueError("confirm the trash")
         with self.lock:
-            ids = self.targets(ids)
+            ids = self.with_live(self.targets(ids))
             paths = [self.items[i]["path"] for i in ids]
             bad = [p for p in paths if not intake.trash_allowed(p) or under_state(p)]
             if bad:
@@ -3087,13 +3142,13 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
             if live:
                 raise ValueError(intake.live_photos.refusal_message(live, "trashing"))
         self.start_job("trash", [["trash", *paths, "--yes"]], ids)
-        return f"trashing {len(ids)}"
+        return f"trashing {self.tiles(ids)}"
 
     def erase(self, ids, confirm):
         if confirm != "ERASE":
             raise ValueError("type ERASE to confirm")
         with self.lock:
-            ids = self.targets(ids)
+            ids = self.with_live(self.targets(ids))
             paths = [self.items[i]["path"] for i in ids]
             roots = [os.path.realpath(r) + os.sep for r in ROOTS]
             bad = [p for p in paths if under_state(p) or os.path.islink(p)
@@ -3105,7 +3160,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
                 raise ValueError(intake.live_photos.refusal_message(live, "erasing"))
         args = ["forget", *paths, "--yes"] + (["--drive", self.drive] if self.drive else [])
         self.start_job("erase", [args], ids)
-        return f"erasing {len(ids)} everywhere"
+        return f"erasing {self.tiles(ids)} everywhere"
 
     def share_dir(self):
         """A new, empty folder for one share-safe export: <share_out>/<date>-<time>[-N], 0700. Never inside a
@@ -3131,7 +3186,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
         """Share-safe copies of the selection: intake.py share-copy (all metadata and GPS stripped) as a job, into
         a new folder. Returns the folder, never the copies' contents. Originals and sidecars are only read."""
         with self.lock:
-            ids = self.targets(ids)
+            ids = self.with_live(self.targets(ids))
             paths = []
             for i in ids:
                 p = self.library_file(i)
@@ -4005,6 +4060,13 @@ body.marqing,body.marqing *{user-select:none;-webkit-user-select:none}
 .arrow:hover{background:rgba(255,255,255,.18)}
 #vprev{left:12px}#vnext{right:12px}
 #conv{position:absolute;left:50%;bottom:72px;transform:translateX(-50%);z-index:3;max-width:calc(100% - 32px);border-radius:8px;background:rgba(0,0,0,.72);color:#fff;padding:8px 14px;font-size:14px;text-align:center;pointer-events:none}
+/* Live Photos: the tile's "Live" badge beside the checkbox; the large view's Play Live button */
+.tile .live{position:absolute;left:38px;top:7px;z-index:2;background:rgba(0,0,0,.62);color:#fff;font-size:12px;font-weight:700;letter-spacing:.02em;border-radius:999px;padding:1px 8px;pointer-events:none}
+@media (pointer:coarse){.tile .live{left:46px;top:11px}}
+@media (forced-colors:active){.tile .live{border:1px solid CanvasText}}
+#vlive{position:absolute;left:8px;bottom:8px;z-index:3;border:0;border-radius:999px;background:rgba(0,0,0,.62);color:#fff;padding:6px 14px;font-size:14px;font-weight:700;cursor:pointer}
+#vlive[aria-pressed=true]{background:var(--acc);color:var(--on-acc)}
+#media>video.livev{pointer-events:none}
 #unmute{position:absolute;left:16px;top:16px;z-index:3;border:0;border-radius:8px;background:rgba(0,0,0,.6);color:#fff;padding:6px 12px;font-size:14px}
 #info{width:360px;flex:none;overflow-y:auto;background:#16171b;border-left:1px solid #2a2b31;padding:16px 18px 24px;font-size:14px;display:flex;flex-direction:column;gap:16px}
 #info .ihead{display:flex;gap:8px;align-items:flex-start}
@@ -4341,7 +4403,7 @@ dl.dt dd{margin:0;word-break:break-word}
  </dl>
  <h4>Large view</h4><dl>
   <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous / next item (over a closed stack's hidden shots)</dd>
-  <dt><kbd>Space</kbd></dt><dd>Play / pause a video</dd>
+  <dt><kbd>Space</kbd></dt><dd>Play / pause a video; on a Live Photo, play its short video</dd>
   <dt><kbd>K</kbd> <kbd>T</kbd> <kbd>E</kbd></dt><dd>Keep, Trash, Erase the item shown (in Suggested junk, K and T mark it and go to the next)</dd>
   <dt><kbd>F</kbd></dt><dd>Favorite or unfavorite the item shown</dd>
   <dt><kbd>R</kbd> / <kbd>Shift</kbd>+<kbd>R</kbd></dt><dd>Rotate clockwise / anticlockwise (the sidecar only)</dd>
@@ -4891,6 +4953,8 @@ function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.d
  if(!sug){const w=el("span","ckw"),cb=el("input","ck");cb.type="checkbox";cb.tabIndex=-1;cb.setAttribute("aria-label","select "+it.n);
   cb.onclick=ev=>{ev.stopPropagation();pick(n,ev.shiftKey)};w.onclick=ev=>{ev.stopPropagation();if(ev.target===w)pick(n,ev.shiftKey)};w.append(cb);t.append(w)}
  if(it.m==="video")t.append(el("span","play","▶"));
+ // a Live Photo (its MOV is never a tile of its own): the badge; Trash, Erase, Share and Keep take both halves
+ if(it.lp){t.dataset.live="1";const lv=el("span","live","Live");lv.title="Live Photo: a still and its short video, kept and deleted together";t.append(lv)}
  if(it.b!=null){t.dataset.burst=it.b;if(openB[it.b])t.classList.add("inb");
   let pos=1;for(let i=n-1;i>=0&&items[i].b===it.b;i--)pos++;
   const bd=el("span","badge");bd.append(el("span","vh",it.bc?"Burst: ":"Burst: shot "),it.bc?`${it.bn} shots`:`${pos} of ${it.bn}`);bd.dataset.count=it.bn;if(!it.bc)bd.dataset.pos=pos;t.append(bd);
@@ -5153,12 +5217,15 @@ function warnings(ids){const byId=new Map(items.map(i=>[i.id,i])),its=ids.map(id
  const fv=its.filter(i=>i.fav).length;if(fv)w.push(one?"!This one is a favorite.":`!${fmt(fv)} of these ${fv===1?"is a favorite":"are favorites"}.`);return w}
 const these=n=>n===1?"this file":"these "+plural(n,"file");
 function trashText(n){return `Deletes ${these(n)} from this computer for good, with ${n===1?"its":"their"} tags and thumbnails. ${n===1?"It doesn't":"They don't"} go to the desktop Trash, and this can't be undone. If the same photo is imported again, it is skipped.`}
-function askTrash(ids){const n=ids.length;confirmBox(`Trash ${plural(n,"file")}?`,[thumbs(ids),names(ids),trashText(n)+" Use Erase for anything private.",...warnings(ids)],false,
+// a Live Photo counts once (its tile); the line says its short video goes too (the server adds it: App.with_live)
+function liveNote(ids){const byId=new Map(items.map(i=>[i.id,i])),k=ids.filter(id=>{const it=byId.get(id)||matchRows.get(id);return it&&it.lp}).length;
+ if(!k)return[];const p=el("p","livenote",ids.length===1?"It is a Live Photo: its short video goes with it.":`${k===ids.length?(k===2?"Both":"All "+k):k} of these ${k===1?"is a Live Photo":"are Live Photos"}: the short video of each goes with it.`);return[p]}
+function askTrash(ids){const n=ids.length;confirmBox(`Trash ${plural(n,"file")}?`,[thumbs(ids),names(ids),trashText(n)+" Use Erase for anything private.",...liveNote(ids),...warnings(ids)],false,
  ()=>runJob("/api/trash",{ids,confirm:true},ids),"Trash "+plural(n,"file"));$("#mgo").classList.add("gotrash")}
 // the backup drive is included only when the gallery was started with one (/api/facets "drive")
 function askErase(ids){const n=ids.length,dr=facets&&facets.drive;confirmBox(`Erase ${plural(n,"file")} everywhere?`,[thumbs(ids),names(ids),
   `For private files. Erases every copy of ${these(n)}: in your library and the rest of your home folder, with ${n===1?"its":"their"} thumbnails and recent-file entries`
-  +(dr?`, and on the backup drive (${dr}).`:". Not on a backup drive: the gallery was started without one.")+" This can't be undone.",...warnings(ids)],true,
+  +(dr?`, and on the backup drive (${dr}).`:". Not on a backup drive: the gallery was started without one.")+" This can't be undone.",...liveNote(ids),...warnings(ids)],true,
  ()=>runJob("/api/erase",{ids,confirm:$("#mtyped").value},ids),"Erase "+plural(n,"file"));$("#mgo").classList.add("goerase")}
 function askSetEvent(ids){if(!ids.length)return;askField("Set the event on "+plural(ids.length,"file")+"?",[names(ids),"Each one goes into this event and out of any other. The photos and your other tags don't change. Leave it empty to take them out of every event."],"Event name (lowercase letters, digits and dashes, like summer-2026)",F.event||"",
  async()=>{const ev=$("#mfield").value.trim(),j=await api("/api/event/set",{ids,event:ev});if(vi>=0){closeModal();toast(j.result,j.undo);loadFacets();openViewer(vi,{keep:true})}else afterEvent(j)})}
@@ -5180,7 +5247,7 @@ $("#bfixdate").onclick=()=>askFixDate(selIds());
    When the job this click started ends cleanly, the server opens that folder in the file manager (POST
    /api/share/open names the job, never a path), so the copies can be dragged into a chat or an email; the dialog and
    the message offer Open folder again, also on a page that re-attached (no automatic open there: not its click). */
-function askShare(ids){if(!ids.length)return;confirmBox("Share "+plural(ids.length,"file")+"?",[thumbs(ids),names(ids),"Makes copies without location (GPS) or other hidden info, in a new folder under "+((facets&&facets.share_out)||"the share-safe folder")+", then opens that folder so you can drag them into a chat or an email. Your originals are not changed."],false,
+function askShare(ids){if(!ids.length)return;confirmBox("Share "+plural(ids.length,"file")+"?",[thumbs(ids),names(ids),"Makes copies without location (GPS) or other hidden info, in a new folder under "+((facets&&facets.share_out)||"the share-safe folder")+", then opens that folder so you can drag them into a chat or an email. Your originals are not changed.",...liveNote(ids)],false,
  ()=>runShare(ids))}
 async function runShare(ids){let j;try{j=await api("/api/share",{ids})}catch(e){if(e.busy&&await attachJob())return;throw e}
  jobDest=j.dest;startJob("share",ids);job.sid=j.job;job.auto=true}
@@ -5338,6 +5405,18 @@ function converting(v){if(v.readyState>=3||curVideo()!==v)return;dropConv();cons
 function startVideo(v){const ok=()=>{const u=$("#unmute");if(u)u.remove()};
  v.play().then(ok).catch(()=>{if(curVideo()!==v)return;v.muted=true;v.play().then(()=>{if(curVideo()!==v||$("#unmute"))return;const u=el("button",null,"Unmute");u.id="unmute";u.type="button";
   u.onclick=()=>{v.muted=false;u.remove()};$("#stage").append(u)}).catch(()=>{})})}
+/* Live Photos in the large view: the still shows; Play Live (#vlive), the Space key, or pressing and holding the
+   still plays its MOV (d.live) over it, muted, once; it ends, a second press or letting go stops it. */
+function stopLive(){const v=$("#media>video.livev"),b=$("#vlive");if(v){v.pause();v.removeAttribute("src");v.load();v.remove()}if(b)b.setAttribute("aria-pressed","false")}
+function playLive(d){const im=$("#media>img"),b=$("#vlive");if(!b||$("#media>video.livev"))return;
+ const v=el("video","livev");v.muted=true;v.playsInline=true;v.preload="auto";v.dataset.id=d.live.id;v.dataset.rot=d.rot;v.setAttribute("aria-label","Live Photo video of "+d.name);
+ if(im)v.style.cssText=im.style.cssText;v.src=d.live.src;v.onended=stopLive;v.onerror=()=>{stopLive();errorToast("This browser can't play this Live Photo's video.")};
+ $("#media").append(v);b.setAttribute("aria-pressed","true");v.play().catch(()=>{})}
+function liveCtl(d){const M=$("#media"),b=el("button",null,"Play Live");b.id="vlive";b.type="button";b.dataset.live=d.live.id;b.setAttribute("aria-pressed","false");
+ b.title="Play the short video of this Live Photo (Space; or press and hold the photo)";b.onclick=ev=>{ev.stopPropagation();$("#media>video.livev")?stopLive():playLive(d)};M.append(b);
+ const im=M.querySelector(":scope>img");if(!im)return;let hold=null,x0=0,y0=0,held=false;const end=()=>{clearTimeout(hold);hold=null;if(held){held=false;stopLive()}};
+ im.oncontextmenu=ev=>ev.preventDefault();im.addEventListener("pointerdown",ev=>{x0=ev.clientX;y0=ev.clientY;clearTimeout(hold);hold=setTimeout(()=>{hold=null;held=true;playLive(d)},350)});
+ im.addEventListener("pointermove",ev=>{if(hold&&Math.hypot(ev.clientX-x0,ev.clientY-y0)>10){clearTimeout(hold);hold=null}});["pointerup","pointercancel","pointerleave"].forEach(e=>im.addEventListener(e,end))}
 async function openViewer(n,opt){opt=opt||{};if(n<0||n>=items.length)return;if(vi<0)lastFocus=document.activeElement;
  const v0=curVideo(),tKeep=opt.keep&&v0&&v0.dataset.id==items[n].id?v0.currentTime:null;stopVideo();vi=n;cur=n;paintPos();
  const pend=api("/api/item/"+items[n].id);$("#viewer").classList.add("on");document.body.classList.add("noscroll");
@@ -5358,6 +5437,7 @@ async function openViewer(n,opt){opt=opt||{};if(n<0||n>=items.length)return;if(v
  else if(d.kind==="video")cantPlay(d,"No browser preview for this format.");
  else if(d.src){const im=el("img");im.alt=d.name;im.dataset.rot=d.rot;im.src=d.src;im.onerror=()=>cantPlay(d,d.heic?"This is a small preview: HEIC photos need setup.sh's venv (pillow-heif) to show full size.":"This is a small preview: this browser can't show the full picture.",d.heic?"No preview: HEIC photos need setup.sh's venv (pillow-heif).":"This browser can't show this picture.");M.replaceChildren(im);fitMedia()}
  else cantPlay(d,"No browser preview for this format.");
+ if(d.live&&d.live.src)liveCtl(d);
  $("#vprev").disabled=n<=0;$("#vnext").disabled=n>=items.length-1&&done;
  const s=$("#info");s.replaceChildren();
  const head=el("div","ihead"),x=el("button","icon");x.id="vclose";x.type="button";x.setAttribute("aria-label","Close (Esc)");x.title="Close (Esc)";x.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-x"/></svg>');x.onclick=closeViewer;
@@ -5448,7 +5528,7 @@ document.addEventListener("keydown",ev=>{const tg=ev.target,modal=isOn("#modal")
  if(k==="?"){ev.preventDefault();openKeys();return}
  if(vi>=0){const id=items[vi].id;
   if(k==="Escape")closeViewer();else if(k==="ArrowRight")openViewer(stepVis(vi,1));else if(k==="ArrowLeft")openViewer(stepVis(vi,-1));
-  else if(k===" "){if(tg.tagName==="VIDEO"||tg.tagName==="BUTTON")return;const v=curVideo();if(!v)return;v.paused?v.play().catch(()=>{}):v.pause()}
+  else if(k===" "){if(tg.tagName==="VIDEO"||tg.tagName==="BUTTON")return;const v=curVideo();if(!v){const lb=$("#vlive");if(lb){ev.preventDefault();lb.click()}return}v.paused?v.play().catch(()=>{}):v.pause()}
   else if((k==="k"||k==="K"||k==="t"||k==="T")&&view==="sug")viewMark(k.toLowerCase()==="k"?"keep":"trash");
   else if(k==="k"||k==="K")viewKeep();else if(k==="t"||k==="T")askTrash([id]);else if(k==="e"||k==="E")askErase([id]);
   else if(k==="f"||k==="F")favToggle([id]);

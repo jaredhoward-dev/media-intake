@@ -744,7 +744,10 @@ Photo whole. To drop only one half on purpose (keep the still, lose the
 motion), the CLI takes `--split-live-photo`: each kept partner is named in
 the output, and a dry run's command to copy keeps the flag. The gallery has no
 such switch. Refusing was picked over adding the partner to the selection
-silently: a delete never grows past what you chose.
+silently: a delete never grows past what you chose. The gallery shows a pair
+as one tile with a Live badge, and its Trash and Erase take both halves and
+say so in the confirmation ([gallery.md](gallery.md), "Live Photos"), so
+there the refusal fires only for a pair the gallery doesn't know.
 
 The guard reads every batch's `plan.json` (the filed place `dst`, a review
 copy's `dst`, and `lib_dst` once released). `refile` rewrites those places,

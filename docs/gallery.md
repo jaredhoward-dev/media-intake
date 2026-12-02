@@ -132,11 +132,12 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   month heading sticks under the header and sits above the checkboxes of the
   tiles scrolling beneath it (each tile is its own stacking context).
   Suggested junk shows two columns, Keep and Trash inside each tile.
-- **Live Photos**: Trash or Erase of one half of an iPhone Live Photo (the
-  still or its MOV) while the other half stays is refused, naming the other
-  half; select both ([intake.md](intake.md), "Live Photos"). The refusal
-  shows in the confirm dialog once its button is pressed, and no job starts
-  (`tests/browser/test_browser_gallery_live.py`).
+- **Live Photos**: one tile per pair, the still's, with a **Live** badge
+  beside the checkbox; Trash, Erase, Share and Keep on it take the MOV too
+  (below, "Live Photos"). Trash or Erase of one half alone (only possible
+  when the gallery doesn't know the pair) is refused, naming the other half
+  ([intake.md](intake.md), "Live Photos"); the refusal shows in the confirm dialog once
+  its button is pressed (`tests/browser/test_browser_gallery_live.py`).
 - **Selection bar**: **Keep**, **Trash**, **Erase**, **More…** and **Clear**
   (Esc) on one row, down to a 360 px phone, with the count beside them or on a
   line above when there is no room. A narrow bar drops the key hints, and a
@@ -549,6 +550,51 @@ with a **more** link ("Layout" above).
   lists (search results, Find similar, Suggested junk) are never stacked,
   since their order is not time. A burst's shots sit together at the place
   of the newest one: the cover first, the others in time order.
+
+## Live Photos
+
+An iPhone Live Photo (a still and its short MOV, [intake.md](intake.md),
+"Live Photos") shows as **one tile**: the still, with a small **Live** badge
+beside the checkbox. Its MOV is never a tile of its own while the still is in
+the library.
+
+- **Where the pair comes from**: the `live_pair` each batch's `plan.json`
+  records, read by `live_photos.library_groups` through the same records the
+  deletion guard reads (`live_photos.partners`: a filed file by `dst`, one
+  released from quarantine or review by `lib_dst`). `refile` rekeys those
+  records, so a pair survives filing and re-filing; `index.json` doesn't
+  carry the pair. A file with no plan entry (imported some other way) is
+  never paired. A MOV shared by a HEIC and its JPG export pairs all three:
+  both stills show the badge and either one takes the other two along.
+- **Counts count a pair once**: the grid's total, the sidebar's counts
+  (Photos counts the still, Videos never counts the MOV), the selection,
+  Select all and the Trash, Erase and Share confirmations ("Trash 1 file?"
+  with the line "It is a Live Photo: its short video goes with it.") and
+  the messages after them. The job's own log (`trash`, `forget`,
+  `share-copy` output) counts files, so a pair is two there.
+- **Actions**: Trash, Erase, Share and Keep on the still's tile (one, a
+  selection, Select all or Suggested junk's Apply) add the MOV on the server
+  (`App.with_live`), so the deletion guard never refuses a normal selection.
+  A MOV already gone from disk isn't added. Tags, Rotate, Set event,
+  Favorite, Fix date and albums act on the still only.
+- **The MOV is hidden, not a closed stack**: a burst stack can be opened and
+  acts on its cover only; a Live Photo can't be opened into two tiles and
+  acts on both halves. So the server drops the MOV from every listing
+  (search, Find similar, Free up space and the filters too): a filter or
+  search that matches only the MOV (Videos, its file name) lists nothing for
+  the pair. If the still leaves the library (trashed alone from the
+  terminal with `--split-live-photo`), the MOV is a plain video tile again.
+- **The large view** shows the still with a **Play Live** button (bottom
+  left): it plays the MOV over the still, muted, once, then the still is
+  back; pressing it again stops it. Space does the same, and pressing and
+  holding the still plays it while held (a phone's long press). A MOV the
+  browser can't preview gets no button.
+- **DOM hooks** (for the browser tests): the tile has `data-live="1"` and a
+  `span.live` badge ("Live"); `/api/list` and `/api/matching` rows carry
+  `lp: true`; `/api/item/<id>` carries `live: {id, src, name}` (the MOV), else
+  `null`; the large view's button is `#vlive` (`data-live` the MOV's id,
+  `aria-pressed` true while it plays), the playing clip `#media>video.livev`;
+  the confirmations' line is `p.livenote`.
 
 ### Best shot
 
@@ -1548,6 +1594,14 @@ every key the handlers check, Undo of Rotate, Keep (Ctrl+Z), Set event and a
 tag added in the large view restoring the sidecars, Undo refused after the
 item changed, and none after Trash, Erase or a Share.
 
+`tests/test_gallery_live.py`: Live Photo pairs from `plan.json`
+(`live_photos.library_groups`: a pair, a half alone, a HEIC and its JPG
+export sharing the MOV, a released file by `lib_dst` through a symlinked
+root, a broken plan), one tile with `lp` and the MOV out of the listing,
+the Videos filter, a search and the sidebar counts, the MOV back as a plain
+tile once its still is gone, Play Live's `live_detail`, and Trash, Erase,
+Share and Keep of the still taking the MOV (a MOV already gone not added)
+with the pair counted once.
 `tests/test_gallery_bursts.py`: which files stack (planned shots in time
 order, a camera burst id over the clock, a near-copy of the same second, a
 copy from another device, an unplanned file without a marker and a video
@@ -1763,6 +1817,8 @@ staying listed.
 - Burst stacks from a real iPhone or Pixel burst: the tests write the plan
   entries and a GCamera BurstID by hand; Apple's MakerNotes BurstUUID is
   read through exiftool's `BurstUUID` tag on no real file here.
+- Live Photos from a real iPhone: the tests write `live_pair` by hand, and
+  Play Live (the button, Space, press and hold) is left to the browser tests.
 - Semantic search and Find similar through the venv: tested only as "unavailable,
   falls back", not with the real model.
 - Start-up time on a large real library read from disk.
