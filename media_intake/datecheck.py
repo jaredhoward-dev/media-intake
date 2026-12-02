@@ -131,7 +131,9 @@ TRANSFERS = {"smpte2084": (2014, 8, "HDR PQ (SMPTE ST 2084)"), "arib-std-b67": (
 # A file showing the feature can't predate it, so check_era uses the later of the two months. Only rows with a
 # maker source (docs/dates.md, "Device era"); a model or feature not here falls back to its first sale, so a
 # phone that records HDR from launch is never flagged for it. The Osmo Action 4 row is the launch-day firmware
-# (it moves nothing; kept as the sourced record that 10-bit came with v01.01.06.10).
+# (it moves nothing; kept as the sourced record that 10-bit came with v01.01.06.10). Re-checked 2026-12-02:
+# no other model in ERAS has a maker-sourced 10-bit / HDR firmware date after launch (docs/dates.md lists what
+# was checked). A new row adds its family to tests/test_datecheck_caps.py SAMPLES.
 CAPS = {"DJI Osmo Action 4": {"10bit": (2023, 8, "10-bit HEVC (firmware v01.01.06.10)")}}
 
 # Camera file numbers: (regex on the name, family). GoPro: the recording number, then the chapter.
