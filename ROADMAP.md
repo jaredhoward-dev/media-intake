@@ -130,8 +130,10 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
       docs/gallery.md, "Burst stacks").
 - [x] Record a camera's `BurstUUID` as `burst_id` in plan entries (Apple `BurstUUID`, Google
       `XMP-GCamera:BurstID`; docs/intake.md, "Burst id").
-- [ ] Map view without leaking locations: offline vector tiles (or none); never fetch
-      tiles for private photos from a third-party server.
+- [x] Map view without leaking locations: offline vector tiles (or none); never fetch
+      tiles for private photos from a third-party server. Done the "none" way: GPS points
+      clustered on a plain SVG with a graticule and your named places, a `bbox=` filter
+      (`map_view.py`, docs/gallery.md "Map"). Offline vector tiles stay possible later.
 - [x] Best shot per burst and near-duplicate set: pick the sharpest, best-exposed frame
       (eyes open where faces are found) as the cover, and offer the rest to Suggested junk
       with the reason "Not the best shot"; never trash on its own. `media-intake
@@ -212,9 +214,12 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
 ## Milestone 0.4: more sources
 
 - [ ] HEIC/HEIF (pillow-heif), DNG/RAW previews, iPhone Live Photos (HEIC/JPG + MOV pairs).
-      (Done: `plan` pairs Live Photos by ContentIdentifier, or name and time, and trash,
-      forget and the gallery refuse to delete one half alone; `live_photos.py`, docs/intake.md.
-      Left: a "Live" badge in the gallery, pairs in quarantine and refiled files, HEIC/DNG.)
+      (Done: `plan` pairs Live Photos by ContentIdentifier, or name and time; the gallery
+      shows a pair as one tile with a Live badge and Play Live, and acts on both halves;
+      trash, forget, erase, to-records and the gallery refuse to delete one half alone
+      (`live_photos.py`, docs/intake.md). DNG and GPR thumbnails and previews come from
+      their embedded JPEG (`raw_preview.py`). Left: HEIC full size without the venv, and
+      Live Photos and RAW checked on real files.)
 - [x] Samsung and Google motion photos: the embedded video is scanned with the photo (one
       it can't extract is "not checked", never clean) and dropped from share copies
       (`motion.py`; docs/intake.md). Not yet checked on real phone files.
@@ -260,9 +265,9 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
 
 ## Later
 
-- Plugin hooks for project-specific steps: started (`after_tag`, `gallery_views`,
-  `after_erase`, `after_trash`; `docs/plugins.md`). Next: a hook to move library files
-  into a project folder (promote).
+- Plugin hooks for project-specific steps: `after_tag`, `gallery_views`, `after_erase`,
+  `after_trash`, and `promote` with `after_promote` and `promote_target`
+  (`docs/plugins.md`). Next: a gallery button for promote.
 - Index portability between machines (paths relative to roots); one importing machine,
   others read-only.
 - An always-on home-server mode (still single-user, still local network only).
