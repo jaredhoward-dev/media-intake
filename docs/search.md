@@ -15,9 +15,10 @@ Two tools beside intake, both offline:
 
 Both run in the venv `bash setup.sh` builds (`<state>/venv`); the
 `media-intake` launcher starts them there. Run long jobs under your own memory
-cap if you like. Before `setup.sh` has built the venv, `media-intake index
---help` (and `search`, `similar`, `vlm-trash`) still prints the options, then
-one line saying the command needs the venv: `run bash setup.sh first`.
+cap if you like. `media-intake --help` marks both "(venv)". Before
+`setup.sh` has built the venv, `media-intake index --help` (and `search`,
+`similar`, `vlm-trash`, `captions`) still prints the options, then one line
+saying the command needs the venv: `run bash setup.sh first`.
 
 ## Privacy guarantees
 
