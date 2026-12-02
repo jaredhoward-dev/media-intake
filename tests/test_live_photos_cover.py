@@ -177,6 +177,16 @@ class QuarantineTest(CoverHome):
             self.assertNotIn("Type ERASE", out)
             self.assertTrue(os.path.exists(os.path.join(quar, "DCIM/IMG_1.HEIC")) and os.path.exists(mov))
 
+    def test_erase_split_flag_names_the_partner_then_asks(self):
+        heic, mov = os.path.join(self.month(), "IMG_1.HEIC"), touch(os.path.join(self.month(), "IMG_1.MOV"))
+        self.plan(heic, mov)
+        quar, _ = self.quarantine(["DCIM/IMG_1.HEIC"])
+        out = self.intake("erase", "b1", "--split-live-photo", code=1)  # no terminal: the ERASE prompt says no
+        self.assertIn("IMG_1.HEIC: its Live Photo half", out)
+        self.assertIn("Type ERASE", out)
+        self.assertIn("nothing erased", out)
+        self.assertTrue(os.path.exists(os.path.join(quar, "DCIM/IMG_1.HEIC")) and os.path.exists(mov))
+
     def test_erase_with_a_broken_plan_refuses(self):
         self.write_plan(None, text="{not json")
         quar, _ = self.quarantine(["DCIM/IMG_1.HEIC"])
