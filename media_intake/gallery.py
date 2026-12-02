@@ -4144,7 +4144,7 @@ dl.dt dd{margin:0;word-break:break-word}
   <button type="button" class="nv railonly icon" id="rfilter" title="Filters" style="width:100%"><svg class="ic"><use href="#i-filter"/></svg><span class="vh">Filters</span><span class="rl" aria-hidden="true">Filters</span><span class="badge-n" id="rbadge" hidden></span></button>
  </nav>
  <div class="sb-search">
-  <div class="field"><svg class="ic"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search photos &amp; videos" aria-label="Search" autocomplete="off"></div>
+  <div class="field"><svg class="ic"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search media" aria-label="Search" autocomplete="off"></div>
   <div id="qhint" class="hint" hidden></div>
  </div>
  <div id="filters" role="region" aria-label="Filters">
