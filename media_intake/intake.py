@@ -2384,7 +2384,7 @@ def cmd_forget(a):
     bad = [f for f in files if os.path.islink(f) or not os.path.isfile(f)]
     if bad:
         sys.exit(f"not forgetting anything: {len(bad)} of {len(files)} are missing or not regular files")
-    live_guard(files, "erasing", a.split_live_photo)
+    live_guard(files, "erasing", getattr(a, "split_live_photo", False))
     a.phone = None  # forget never deletes from a phone: erase_warning and need_device read it
     need_device(a)
     if not a.yes:
