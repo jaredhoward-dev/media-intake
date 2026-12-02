@@ -220,11 +220,18 @@ def gallery_thumb_path(sha, turn):
     return os.path.join(THUMBS, f"{sha}-r{turn % 360}.jpg")
 
 
+def gallery_raw_preview_path(sha):
+    """raw_preview.py's copy of the preview JPEG a RAW photo (DNG, GPR) of this content embeds, upright and
+    scaled down: <sha256>-raw.jpg beside the thumbnails, which the gallery makes from it."""
+    return os.path.join(THUMBS, f"{sha}-raw.jpg")
+
+
 def gallery_cache_paths(sha):
     """gallery.py's cached copies of this content (keyed by sha256): every thumbnail variant (each rotation,
-    and <sha256>.jpg, the content-only key before rotation was part of it), its H.264 video proxy and the
-    record that no proxy could be made of it (<sha256>.failed)."""
+    and <sha256>.jpg, the content-only key before rotation was part of it), a RAW photo's extracted preview,
+    its H.264 video proxy and the record that no proxy could be made of it (<sha256>.failed)."""
     return ([os.path.join(THUMBS, sha + ".jpg")] + [gallery_thumb_path(sha, t) for t in THUMB_TURNS]
+            + [gallery_raw_preview_path(sha)]
             + [os.path.join(PROXIES, sha + ext) for ext in (".mp4", ".failed")])
 
 

@@ -77,6 +77,7 @@ import on_this_day  # noqa: E402  (On this day: today's month and day in past ye
 import owner  # noqa: E402  (owner decisions: Owner|keep / not-trash / trash)
 import vlm_trash  # noqa: E402  (TRASH_MIN, junk_score, REASON_WORDS: stdlib only at import)
 import places  # noqa: E402  (My places: Place|<name>, <state>/places.json)
+import raw_preview  # noqa: E402  (DNG / GPR: the embedded preview JPEG, cached by sha256)
 import plugins  # noqa: E402  (extra tabs: gallery_views())
 import text_search  # noqa: E402  (Text in photos: search --text's code, stdlib only)
 import recog  # noqa: E402  (people and pets: the store, names, suggestions, crops; numpy only when used)
@@ -413,10 +414,13 @@ def _pil_jpeg(im, px, delta, quality=80):
     return b.getvalue()
 
 
-def image_jpeg(path, px, delta):
+def image_jpeg(path, px, delta, sha=None):
+    """JPEG bytes of a photo at most px, turned delta on top of its own orientation. A RAW photo (DNG, GPR)
+    with its content's sha is drawn from the preview JPEG it embeds (raw_preview.py), else as before."""
     from PIL import Image
+    src = raw_preview.preview(path, sha) if sha and raw_preview.is_raw(path) else None
     try:
-        with Image.open(path) as im:
+        with Image.open(src or path) as im:
             im.draft("RGB", (px * 2, px * 2))
             return _pil_jpeg(im, px, delta)
     except Exception:
@@ -1767,7 +1771,7 @@ class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge
             if os.path.isfile(dst):
                 return dst
             data = video_jpeg(it["path"], THUMB_PX, delta) if it["media"] == "video" else \
-                image_jpeg(it["path"], THUMB_PX, delta)
+                image_jpeg(it["path"], THUMB_PX, delta, sha)
             if not data:
                 it["nothumb"] = True
                 return None
@@ -3367,7 +3371,10 @@ class Handler(R.Handler):
                 else:
                     self.media(dict(path=src, mime=mime))
             else:
-                data = image_jpeg(it["path"], PREVIEW_PX, 0) if it["media"] == "photo" else None
+                try:
+                    data = image_jpeg(it["path"], PREVIEW_PX, 0, app.sha_of(it)) if it["media"] == "photo" else None
+                except OSError:
+                    data = None
                 if not data:
                     self.reply(404, "404\n")
                     return
