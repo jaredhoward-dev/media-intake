@@ -41,6 +41,7 @@ import config  # noqa: E402
 import dates  # noqa: E402
 import devices  # noqa: E402
 import exports  # noqa: E402
+import live_photos  # noqa: E402  (Live Photo pairs and the guard that keeps a pair together; stdlib only)
 import owner  # noqa: E402
 import places as myplaces  # noqa: E402  (My places: Place|<name> tags, <state>/places.json)
 import sources  # noqa: E402
@@ -665,10 +666,14 @@ def cmd_plan(a):
                          date_tz=dd.tz, date_from=dd.base, date_note=dd.note, date_suspect=dd.suspect,
                          chapter_of=dd.chapter_of, device=dd.device, device_model=dd.model,
                          burst_id=dd.burst_id,  # the camera's BurstUUID / GCamera BurstID, for bursts.py
+                         content_id=dd.content_id,  # Apple's Live Photo ContentIdentifier, for live_photos.py
                          export_gps=exports.gps_of(man["files"][rel]),  # tag's place when the file has no GPS
                          cat=category(rel, kind, man["files"][rel].get("app")), dhash=dh, w=w, h=h, ext=ext,
                          vhash=vh, vhash_note=vnote))  # videohash frame dHashes ([] + a note: not compared)
         prog.tick()
+    live = live_photos.pairs(rows)  # iPhone Live Photos: still <-> MOV, so trash and forget keep them together
+    for r in rows:
+        r["live_pair"] = live.get(r["rel"])
 
     pref = {"photo": 5, "video": 5, "gopro": 5, "screenshot": 3, "screenrec": 3}
     CAMERA = ("photo", "gopro")  # camera originals: one is never a near-duplicate of another
@@ -2342,6 +2347,7 @@ def cmd_forget(a):
     bad = [f for f in files if os.path.islink(f) or not os.path.isfile(f)]
     if bad:
         sys.exit(f"not forgetting anything: {len(bad)} of {len(files)} are missing or not regular files")
+    live_guard(files, "erasing", a.split_live_photo)
     a.phone = None  # forget never deletes from a phone: erase_warning and need_device read it
     need_device(a)
     if not a.yes:
@@ -2955,6 +2961,22 @@ def digikam_rejected(roots):
     return sorted(out)
 
 
+SPLIT_LIVE = "--split-live-photo"
+
+
+def live_guard(files, verb, split=False):
+    """Refuse to delete one half of an iPhone Live Photo (live_photos.py) while the other half stays on disk:
+    exit naming each partner, before anything is asked or deleted. split (--split-live-photo): the caller
+    means to delete only the half it named; the partner is still named, then kept."""
+    hits = live_photos.refusals([os.path.abspath(f) for f in files], STATE)
+    if not hits:
+        return
+    if not split:
+        sys.exit(live_photos.refusal_message(hits, verb, SPLIT_LIVE))
+    for f, y in hits:
+        print(f"  {os.path.basename(f)}: its Live Photo half {shown_path(y)} stays ({SPLIT_LIVE})")
+
+
 def cmd_trash(a):
     if a.from_digikam:
         if a.args:
@@ -2963,8 +2985,10 @@ def cmd_trash(a):
         print(f"{len(hits)} library files marked Rejected in digiKam")
         for h in hits:
             print("  " + os.path.relpath(h, HOME))
+        live_guard(hits, "trashing", a.split_live_photo)
         if not a.yes:
-            rerun_with_yes(["trash", "--from-digikam", *(["--phone", a.phone] if a.phone else [])])
+            rerun_with_yes(["trash", "--from-digikam", *(["--phone", a.phone] if a.phone else []),
+                            *([SPLIT_LIVE] if a.split_live_photo else [])])
             return
         sys.exit(0 if trash_files(hits, phone=a.phone) else 1)
     args = list(a.args)
@@ -2974,12 +2998,14 @@ def cmd_trash(a):
         batch = args.pop(0)
     if not args:
         sys.exit("trash wants FILE... (or --from-digikam)")
+    live_guard(args, "trashing", a.split_live_photo)
     # A delete (and a phone delete above all) needs an explicit --yes; without it, a dry run that says what
     # would go. It exits 1, as the real run would, when a file would be refused.
     ok = trash_files(args, batch, a.phone, dry=not a.yes)
     if not a.yes:
         rerun_with_yes(["trash", *(["--batch", batch] if batch else []), *args,
-                        *(["--phone", a.phone] if a.phone else [])], ok)
+                        *(["--phone", a.phone] if a.phone else []), *([SPLIT_LIVE] if a.split_live_photo else [])],
+                       ok)
     sys.exit(0 if ok else 1)
 
 
@@ -3663,6 +3689,8 @@ def build_parser(prog=None):
     h_phone = "its folder, e.g. under /run/user/$UID/gvfs/ (connected and unlocked)"
     h_drive = "the backup drive: the folder it is mounted on, e.g. /run/media/$USER/<label>"
     h_yes = "don't ask: delete now (without it you are asked to type {word})"
+    h_split_live = ("delete only the half of an iPhone Live Photo you named and keep the other (without it, "
+                    "naming one half alone is refused)")
     ap = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True, metavar="<command>", title="commands")
 
@@ -3768,6 +3796,7 @@ def build_parser(prog=None):
                    + ", then overwrite its free space (checked before anything is asked)")
     s.add_argument("--yes", action="store_true", help=h_yes.format(word="ERASE"))
     s.add_argument("--no-wipe-free", action="store_true", help="skip overwriting the backup drive's free space")
+    s.add_argument(SPLIT_LIVE, dest="split_live_photo", action="store_true", help=h_split_live)
 
     s = cmd("to-records", "hand photos of documents to your records tool's inbox; --finish erases the originals",
             "Copy photos of documents (an ID, a passport, a payment card, a receipt: library files, or quarantined\n"
@@ -3852,6 +3881,7 @@ def build_parser(prog=None):
     s.add_argument("--phone", metavar="PHONE", help="also delete their originals from this phone or camera: "
                    + h_phone)
     s.add_argument("--from-digikam", action="store_true", help="trash the library files marked Rejected in digiKam")
+    s.add_argument(SPLIT_LIVE, dest="split_live_photo", action="store_true", help=h_split_live)
     s.add_argument("--yes", action="store_true", help="delete now; without it, a dry run")
 
     s = cmd("not-trash", "Keep a suggested file: it is never suggested as junk again",
