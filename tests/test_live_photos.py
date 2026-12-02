@@ -208,7 +208,9 @@ class GalleryGuardTest(Home):
         import gallery
         started = []
         fake = types.SimpleNamespace(lock=threading.RLock(), items=[dict(path=p) for p in paths], drive=None,
-                                     targets=lambda ids: list(ids), start_job=lambda *a: started.append(a))
+                                     targets=lambda ids: list(ids), start_job=lambda *a: started.append(a),
+                                     # no pair known to the gallery: the guard is the last line (test_gallery_live)
+                                     with_live=lambda ids: list(ids), tiles=len)
         with mock.patch.object(gallery, "STATE", self.state), mock.patch.object(gallery, "ROOTS", [self.lib]), \
                 mock.patch.object(gallery.intake, "LIB_ROOTS", [self.lib]), \
                 mock.patch.object(gallery.intake, "STATE", self.state):
