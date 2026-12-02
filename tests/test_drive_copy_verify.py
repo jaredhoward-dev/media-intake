@@ -293,7 +293,7 @@ class Stage(unittest.TestCase):
             self.assertNotIn(rel, json.load(f)["files"])
         with open(os.path.join(b, stage_copy.FAILED)) as f:
             self.assertEqual(list(json.load(f)), [rel])
-        os.chmod(p, 0o644)
+        os.chmod(p, 0o600)
         r = self.stage()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("(4 already staged and verified)", r.stdout)

@@ -149,7 +149,7 @@ class StageManifest(unittest.TestCase):
         try:
             r = self.stage()
         finally:
-            os.chmod(p, 0o644)
+            os.chmod(p, 0o600)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("1 file failed the checksum-verified copy", r.stderr)
         with open(os.path.join(b, "manifest.json")) as f:

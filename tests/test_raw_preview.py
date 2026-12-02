@@ -52,7 +52,7 @@ class RawPreviewTest(unittest.TestCase):
         exe = os.path.join(self.bin, "exiftool")
         with open(exe, "w") as f:
             f.write(FAKE.format(py=sys.executable))
-        os.chmod(exe, 0o755)
+        os.chmod(exe, 0o700)
         env = mock.patch.dict(os.environ, PATH=self.bin, FAKE_EXIF_LOG=self.log, FAKE_EXIF_OUT=self.out)
         env.start()
         self.addCleanup(env.stop)

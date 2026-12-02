@@ -45,7 +45,7 @@ class SkippedNeverOffloaded(unittest.TestCase):
     def tearDown(self):
         for p, _ in self.files:
             if os.path.exists(p):
-                os.chmod(p, 0o644)
+                os.chmod(p, 0o600)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def intake(self, *args):
@@ -88,7 +88,7 @@ class SkippedNeverOffloaded(unittest.TestCase):
         off = self.intake("offload", "b1", "--phone", self.root)
         self.assertIn("2 of 2 drive files have a checked copy", off.stdout, off.stdout + off.stderr)
         self.assertIn("nothing deleted", off.stderr)
-        os.chmod(p, 0o644)
+        os.chmod(p, 0o600)
         self.assertEqual(fingerprint(p), want, "the source is untouched")
         for q, _ in self.files[1:]:
             self.assertTrue(os.path.exists(q))

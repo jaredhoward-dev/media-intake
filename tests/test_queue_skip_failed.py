@@ -27,14 +27,14 @@ def sha(p):
 def unreadable(test, p):
     os.chmod(p, 0)
     if os.access(p, os.R_OK):
-        os.chmod(p, 0o644)
+        os.chmod(p, 0o600)
         test.skipTest("running as root: chmod does not stop reads")
 
 
 def fingerprint(p):
     """What the source must keep: content, size and mtime (read with the mode restored for a moment)."""
     mode = os.stat(p).st_mode & 0o777
-    os.chmod(p, 0o644)
+    os.chmod(p, 0o600)
     st = os.stat(p)
     out = (sha(p), st.st_size, st.st_mtime_ns)
     os.chmod(p, mode)
@@ -63,7 +63,7 @@ class StageCopySkip(unittest.TestCase):
     def tearDown(self):
         for p, _ in self.files:
             if os.path.exists(p):
-                os.chmod(p, 0o644)
+                os.chmod(p, 0o600)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_stage(self, skip=False):
@@ -116,7 +116,7 @@ class StageCopySkip(unittest.TestCase):
         unreadable(self, self.bad)
         self.run_stage()
         self.run_stage(skip=True)
-        os.chmod(self.bad, 0o644)
+        os.chmod(self.bad, 0o600)
         shas, failed, _ = self.run_stage()
         self.assertEqual((failed, set(shas)), ({}, {r for _, r in self.files}))
         self.assertEqual(stage_copy.load_skipped(self.batch), {})
@@ -156,7 +156,7 @@ class StageCli(unittest.TestCase):
 
     def tearDown(self):
         for p, _ in self.files:
-            os.chmod(p, 0o644)
+            os.chmod(p, 0o600)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def stage(self, *extra):
@@ -190,7 +190,7 @@ class QueueSkipFailed(unittest.TestCase):
         rel = "2019/IMG_0002.jpg"
         p = os.path.join(self.root, rel)
         unreadable(self, p)
-        self.addCleanup(lambda: os.path.exists(p) and os.chmod(p, 0o644))
+        self.addCleanup(lambda: os.path.exists(p) and os.chmod(p, 0o600))
         return p, rel
 
     def test_default_stops_at_stage(self):
