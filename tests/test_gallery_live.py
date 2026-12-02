@@ -56,7 +56,7 @@ class LiveHome(unittest.TestCase):
 
     def item(self, path, day=1):
         media = "video" if path.lower().endswith(".mov") else "photo"
-        it = dict(path=path, root=self.lib, tags=[], pick="", rating="", gone=False, media=media,
+        it = dict(path=path, root=self.lib, tags=[], tagslist=[], pick="", rating="", gone=False, media=media,
                   show="video" if media == "video" else "image", date=f"2026-11-{day:02d} 10:00", size=1,
                   burst=None, burst_pos=None, ext=os.path.splitext(path)[1].lower())
         gallery.facts(it)
