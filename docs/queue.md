@@ -141,12 +141,23 @@ so the queue stops at stage; `run` again retries only those. The source is
 only ever read.
 
 Every verified copy adds a line to the batch's `stage-verified.jsonl` (the
-relative path, size, modification time and sha256, `0600`). On a rerun a file
+relative path, the source's size and modification time, the sha256, and the
+staged copy's own modification time and inode, `0600`). On a rerun a file
 whose staged copy still has that size and sha256, while the source still has
 that size and time, is skipped without reading the drive again; a staged copy
 without a line (staged by an older version) is kept only if its size and
 sha256 equal the source's. Interrupted temporary copies in `stage-part/` are
-removed when stage starts. A drive or laptop folder is copied by a small
+removed when stage starts.
+
+Plan takes each file's sha256 from that log instead of reading the file again,
+but only when the staged file in `raw/` is still a regular file with exactly
+the logged size, modification time and inode. Anything else (the file was
+touched or replaced, a line can't be parsed, or the line was written by an
+older version without the staged copy's time and inode) and plan hashes the
+file itself, as before. Stage's next run fills in the missing fields for an
+older line, since it re-hashes the staged copy anyway.
+
+A drive or laptop folder is copied by a small
 thread pool, `[drive] copy_workers` (default 2, 1 to 8;
 [configuration.md](configuration.md)); use 1 for a slow spinning drive, where
 parallel reads seek. A phone or camera is copied one file at a time.
