@@ -205,8 +205,8 @@ class PlanTest(Home):
         file with no readable ContentIdentifier gets); a lone JPG gets live_pair null."""
         src = os.path.join(self.tmp, "import", "DCIM", "100APPLE")
         dt = datetime.datetime(2026, 11, 8, 7, 15, 0)
-        save_jpg(pattern(1, (400, 300)), os.path.join(src, "IMG_0001.JPG"), dt)
-        save_jpg(pattern(2, (400, 300)), os.path.join(src, "IMG_0002.JPG"), dt + datetime.timedelta(minutes=5))
+        save_jpg(pattern(1, (400, 300)), os.path.join(src, "IMG_0001.JPG"), f"{dt:%Y:%m:%d %H:%M:%S}")
+        save_jpg(pattern(2, (400, 300)), os.path.join(src, "IMG_0002.JPG"), "2026:11:08 07:20:00")
         mov = touch(os.path.join(src, "IMG_0001.MOV"))  # placeholder bytes: dated by its file time
         t = (dt - datetime.timedelta(seconds=1)).replace(tzinfo=zoneinfo.ZoneInfo(self.env["TZ"])).timestamp()
         os.utime(mov, (t, t))
