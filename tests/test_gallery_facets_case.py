@@ -62,6 +62,21 @@ class RecFacetTest(unittest.TestCase):
         self.assertEqual(names, [["Rex", 5, 2, 4], ["Bo", 1, 1, 0]], "name, files tagged, clusters, suggestions")
         self.assertEqual(alias, {"Rex": ["rex"]})
 
+    def test_another_spelling_has_its_own_counts(self):
+        """spell: each other spelling's own clusters and suggestions, so "Merge rex into Rex" says what rex holds,
+        not the name's total."""
+        self.add("pet", 1, "Rex", n=2)
+        self.add("pet", 4, "Rex")
+        self.add("pet", 2, "rex")
+        self.add("pet", None, "rex", how="suggested", n=3)
+        self.add("pet", None, "REX", how="suggested")  # suggestion-only: no alias, no spell
+        k = next(x for x in self.rec.facet({})["kinds"] if x["kind"] == "pet")
+        self.assertEqual(k["names"], [["Rex", 0, 3, 4]])
+        self.assertEqual(k["spell"], {"rex": [1, 3]})
+        self.add("face", 1, "Ann")
+        k = next(x for x in self.rec.facet({})["kinds"] if x["kind"] == "face")
+        self.assertEqual(k["spell"], {})
+
     def test_most_clusters_wins(self):
         self.add("face", 1, "Ann")
         self.add("face", 2, "ann")

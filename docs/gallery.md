@@ -733,7 +733,12 @@ the gallery reads that store and never creates one. Words:
   with both tags once), clusters and suggestions together and "also written
   rex" in its tooltip (`alias` in `/api/facets`' `rec` kind); its click shows
   the files of every spelling (`who=` matches the tag by the same key), and
-  its name menu adds **Merge rex into Rex…**. Beside each name a pencil (shown on
+  its name menu adds **Merge rex into Rex…**, whose dialog gives rex's own
+  cluster count (`spell` in the same kind: each other spelling's own clusters
+  and suggestions). Files are counted per name, every spelling together, so
+  where a dialog or the name's bar speaks for one spelling (a `who=` link to
+  rex, say) it says "(all spellings of the name together)" after the file
+  count. Beside each name a pencil (shown on
   hover or focus, always on a touch screen or phone, 44 px there) opens the
   **name menu** (below). Until a name or a pencil is first used (or **Got
   it**), a one-line hint under the heading says "Click a name to see its

@@ -1260,7 +1260,9 @@ class Rec:
         """The sidebar's People & Pets: per kind the owner names with the number of library items tagged with
         each (tagged: {who_key: count}), clusters still to name and suggestions waiting. None without a store.
         Spellings with one recog.name_key ("Rex" and "rex") are one entry, shown as named_heads picks for the
-        Named view, with their counts together; alias: {shown: [the other spellings]}, for those with any."""
+        Named view, with their counts together; alias: {shown: [the other spellings]}, for those with any; spell:
+        {other spelling: [its own clusters, its own suggestions]} (files are counted per name, all spellings
+        together: a file's tag spelling isn't kept apart)."""
         with self.lock:
             c = self.conn()
             if c is None:
@@ -1290,7 +1292,9 @@ class Rec:
                                      (k,)).fetchone()[0]
                     sugg = c.execute("SELECT COUNT(*) FROM detections WHERE kind=? AND how='suggested' AND name != ?",
                                      (k, recog.IGNORED)).fetchone()[0]
-                    out.append(dict(kind=k, prefix=pre, names=[list(x) for x in names], alias=alias, unnamed=todo,
+                    spell = {n: [len(per[n][0]), per[n][1]] for al in alias.values() for n in al}
+                    out.append(dict(kind=k, prefix=pre, names=[list(x) for x in names], alias=alias, spell=spell,
+                                    unnamed=todo,
                                     suggestions=sugg, run=self.run(c, k)))
             except sqlite3.Error:
                 return None
@@ -4673,13 +4677,17 @@ function renderRec(){const R=facets&&facets.rec,L=$("#reclist");L.replaceChildre
 function hintSeen(){LS.set("rechint","1");$("#rechint").hidden=true}
 $("#rechintx").onclick=hintSeen;
 // a name as /api/facets lists it: {kind, name, tag, items (files tagged), clusters, sugg (waiting), run, alias}, or null.
-// One entry holds every spelling of a name ("Rex" and "rex", k.alias); asked for another spelling, its counts are the
-// entry's and alias is empty, so the name actions act on that spelling
+// One entry holds every spelling of a name ("Rex" and "rex", k.alias); asked for another spelling, its clusters and
+// suggestions are that spelling's own (k.spell), its files every spelling's together (allItems: the words say so), and
+// alias is empty, so the name actions act on that spelling
 function recAlias(k,n){return (k&&k.alias&&Object.hasOwn(k.alias,n)&&k.alias[n])||[]}
 function recEntry(kind,name){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===kind),x=k&&k.names.find(v=>v[0]===name||recAlias(k,v[0]).includes(name));
- return x?{kind,name,tag:k.prefix+name,items:x[1],clusters:x[2],sugg:x[3],run:k.run,alias:x[0]===name?recAlias(k,name):[]}:null}
+ if(!x)return null;const own=x[0]===name,sp=!own&&k.spell&&Object.hasOwn(k.spell,name)?k.spell[name]:null;
+ return {kind,name,tag:k.prefix+name,items:x[1],clusters:sp?sp[0]:x[2],sugg:sp?sp[1]:x[3],run:k.run,alias:own?recAlias(k,name):[],allItems:!own}}
+// a name's files, as its dialogs and bars say them: another spelling's are every spelling's together
+function fileWords(e){return plural(e.items,"file")+(e.allItems?" (all spellings of the name together)":"")}
 function whoEntry(t){const R=facets&&facets.rec,k=R&&t&&R.kinds.find(x=>t.startsWith(x.prefix));return k?recEntry(k.kind,t.slice(k.prefix.length)):null}
-function nameSummary(e){return [RW[e.kind].one,plural(e.items,"file"),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · ")}
+function nameSummary(e){return [RW[e.kind].one,fileWords(e),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · ")}
 // the name-level actions (every cluster with the name; POST /api/rec/rename-name, merge-name, remove-name, not-here)
 async function namePost(act,e,body){try{return await api("/api/rec/"+act,Object.assign({kind:e.kind,run:e.run,name:e.name},body))}
  catch(x){if(x.status===409&&!x.busy)loadFacets().catch(()=>{});throw x}}  // after a re-cluster: the next try uses the new run
@@ -4699,7 +4707,7 @@ function nameMenu(e,item){if(!e){errorToast(RW.notMine);return}const m=el("div",
  mk("Remove name…",()=>askRemoveName(e));
  confirmBox(e.name,[nameSummary(e),m],false,null);$("#mgo").hidden=true;$("#mno").textContent="Close";m.querySelector("button").focus()}
 function askRenameName(e){const w=RW[e.kind];
- askField("Rename "+e.name+"?",["Every "+w.noun+" named "+e.name+" gets the new name: "+plural(e.clusters,"cluster")+" in "+plural(e.items,"file")+(e.sugg?", and the "+plural(e.sugg,"suggestion")+" waiting":"")+". The tags in their sidecars change with it; your own tags stay.",
+ askField("Rename "+e.name+"?",["Every "+w.noun+" named "+e.name+" gets the new name: "+plural(e.clusters,"cluster")+" in "+fileWords(e)+(e.sugg?", and the "+plural(e.sugg,"suggestion")+" waiting":"")+". The tags in their sidecars change with it; your own tags stay.",
   "A name that looks like another one you gave (the same but for case or spacing) is refused: Merge into… makes two names one. Undo is in the message afterwards."],"New name",e.name,
   async()=>{const v=$("#mfield").value,why=recProblem(v);if(why)throw new Error(why);await afterName(await namePost("rename-name",e,{to:v.trim()}),e)},null);$("#mgo").textContent="Rename"}
 function otherNames(e){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===e.kind);return k?k.names.flatMap(x=>[x[0],...recAlias(k,x[0])]).filter(n=>n!==e.name):[]}
@@ -4707,10 +4715,10 @@ function otherNames(e){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===
 function askMergeName(e,into){const w=RW[e.kind],others=otherNames(e);
  if(!others.length){closeModal();errorToast("There is no other "+w.one.toLowerCase()+" named yet to merge "+e.name+" into.");return}
  const sl=el("select");sl.id="mergeto";others.forEach(n=>{const o=el("option",null,n);o.value=n;sl.append(o)});if(into&&others.includes(into))sl.value=into;const lab=el("label",null,"Merge into ");lab.htmlFor="mergeto";const p=el("p","plrad");p.append(lab,sl);
- confirmBox("Merge "+e.name+" into another name?",["Every "+w.noun+" named "+e.name+" is named the one you pick, and "+e.name+" is gone afterwards: one "+w.one.toLowerCase()+", one tag. Your own tags stay.",p,"Undo is in the message afterwards."],false,
+ confirmBox("Merge "+e.name+" into another name?",["Every "+w.noun+" named "+e.name+" ("+plural(e.clusters,"cluster")+") is named the one you pick, and "+e.name+" is gone afterwards: one "+w.one.toLowerCase()+", one tag. Your own tags stay.",p,"Undo is in the message afterwards."],false,
   async()=>{await afterName(await namePost("merge-name",e,{into:sl.value}),e)},"Merge");sl.focus()}
 function askRemoveName(e){const w=RW[e.kind];
- confirmBox("Remove the name "+e.name+"?",["Every "+w.noun+" named "+e.name+" loses the name ("+plural(e.clusters,"cluster")+"), and the tags written for it come out of the sidecars of "+plural(e.items,"file")+". Your own tags stay.","Its clusters go back to To name. Undo is in the message afterwards."],false,
+ confirmBox("Remove the name "+e.name+"?",["Every "+w.noun+" named "+e.name+" loses the name ("+plural(e.clusters,"cluster")+"), and the tags written for it come out of the sidecars of "+fileWords(e)+". Your own tags stay.","Its clusters go back to To name. Undo is in the message afterwards."],false,
   async()=>{await afterName(await namePost("remove-name",e,{}),e,true)},"Remove name")}
 function askNotHere(e,item){const w=RW[e.kind];
  confirmBox("Not "+e.name+" in "+item.name+"?",["The "+w.noun+" named "+e.name+" in this file is taken out of the name, and the tag comes off this file's sidecar. Other files keep it.","Undo is in the message afterwards."],false,
@@ -4719,7 +4727,7 @@ function reviewSugg(e){closeModal();if(vi>=0)closeViewer();RV={kind:e.kind,show:
 // the filtered view's bar (a name's grid, ?who=): the name, Person / Pet, its counts and the name's actions
 function paintWhoBar(){const t=F.who||"",e=whoEntry(t),pet=t.startsWith("Pets|");
  $("#whoname").textContent=(pet?RW.pet.one:RW.face.one)+": "+whoName(t);
- $("#whosub").textContent=e?[plural(e.items,"file"),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · "):RW.notMine;
+ $("#whosub").textContent=e?[fileWords(e),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · "):RW.notMine;
  ["#whoren","#whorm"].forEach(q=>{$(q).hidden=!e});$("#whomerge").hidden=!e||!otherNames(e).length;$("#whosugg").hidden=!e||!e.sugg;if(e&&e.sugg)$("#whosugg").textContent="Review suggestions ("+fmt(e.sugg)+")"}
 $("#whoren").onclick=()=>{const e=whoEntry(F.who);if(e)askRenameName(e)};
 $("#whomerge").onclick=()=>{const e=whoEntry(F.who);if(e)askMergeName(e)};
