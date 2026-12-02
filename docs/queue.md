@@ -259,7 +259,7 @@ next: fix broken (see above), then media-intake queue run --inhibit
 `media-intake queue status --json` prints the same as JSON for scripts:
 `sources` (per source: `label`, `kind`, `root`, `state`, `files`, `bytes`,
 `quarantined`, `in_review`, `changed`, `chunks_total`, `chunks_done`,
-`offloaded`, and `chunks`, each with its `batch`, `files`, `done` and either
+`offloaded`, `skipped` (the source paths `run --skip-failed` left out), and `chunks`, each with its `batch`, `files`, `done` and either
 the next `step` (and `error` and `log`) or its `quarantine`, `near_and_messaging`,
 `review_folder` and `trash_suggestions` counts), `waiting` (per item: `what`
 is `failed`, `review`, `offload` or `delete-folder`, with `label`,
