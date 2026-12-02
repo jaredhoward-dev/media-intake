@@ -173,16 +173,16 @@ media-intake scan BATCH                 # local detectors; flags only
 media-intake apply BATCH                # moves files; prints a summary
 media-intake quarantine BATCH           # counts + the folder to open, and the erase line for its kind
 media-intake release BATCH FILE...      # false positive -> library
-media-intake erase BATCH [--phone PHONE [--keep-phone-thumbnails]] [--drive DRIVE [--no-wipe-free]] [--yes]
-media-intake forget FILE... [--drive DRIVE] [--yes]   # asks (type ERASE) before anything moves
+media-intake erase BATCH [--phone PHONE [--keep-phone-thumbnails]] [--drive DRIVE [--no-wipe-free]] [--split-live-photo] [--yes]
+media-intake forget FILE... [--drive DRIVE] [--split-live-photo] [--yes]   # asks (type ERASE) before anything moves
 media-intake to-records FILE... [--yes] | --list | --finish --backup-verified [--drive DRIVE] [--yes]   # records.md
 media-intake verify-gone [BATCH] [--drive DRIVE]   # with BATCH, also its last erase coverage report
 media-intake sweep-erased [BATCH] [--drive DRIVE [--drive-only] [--no-wipe-free]] [--yes]   # copies erase missed; dry run without --yes
 media-intake wipe-free DRIVE
 media-intake offload BATCH --phone SOURCE [--yes]   # asks (type DELETE); refused for a --kind folder batch
 media-intake purge-review BATCH [--yes]   # a batch name, never a path; a dry run without --yes
-media-intake trash [BATCH] FILE... [--phone PHONE] [--yes]   # a dry run without --yes
-media-intake trash --from-digikam [--yes]
+media-intake trash [BATCH] FILE... [--phone PHONE] [--split-live-photo] [--yes]   # a dry run without --yes
+media-intake trash --from-digikam [--split-live-photo] [--yes]
 media-intake suggest-trash [--batch BATCH] [--phone PHONE] [--junk-score N]   # N: 0 to 1, default 0.70 (the gallery's line)
 media-intake not-trash FILE...
 media-intake migrate-tags [--dry-run]
@@ -195,6 +195,7 @@ media-intake check-dates [PATHS...] [--json] [--quick]   # wrong-looking dates; 
 media-intake fix-dates FILE... --set W|--shift ±N|--suggested|--from-neighbours|--like GOOD [--reason T] [--yes]
 media-intake fix-dates --undo [ID] [--yes]    # sidecars only; a dry run without --yes (dates.md)
 media-intake refile [--undo [ID]] [--yes]     # fixed files to their date's folder, with sidecars; a dry run without --yes (dates.md)
+media-intake promote FILE... --to PROJECT [--into SUB] [--yes] | --undo [ID] [--yes]   # library files into a project folder
 media-intake gallery [--drive DRIVE] [--share-out DIR]
 media-intake proxies [--dry-run] [--inhibit] [--retry-failed]  # the gallery's HEVC video proxies ahead of time (gallery.md)
 media-intake prune-cache [--dry-run]          # gallery thumbnails and proxies nothing shows any more
@@ -430,6 +431,46 @@ has the same rule: a copy there would be taken for a library file, and could
 replace an original of the same name), when a copy would land on its own
 source, when two files share a name (the second copy would replace the
 first), or when a file is missing. Sidecars never go with a copy.
+
+### Promoting files into a project folder
+
+```sh
+media-intake promote FILE... --to club --into 2026-05-01-race   # a dry run: each old and new place
+media-intake promote FILE... --to club --into 2026-05-01-race --yes
+media-intake promote --undo --yes                                # put the last promote back (or --undo ID)
+```
+
+`media_intake/promote.py`; tests: `tests/test_promote.py`.
+
+- **Where**: `--to` names a project's key in the config (`[projects.club]`,
+  [configuration.md](configuration.md#projects-and-events)); any other name is
+  refused and nothing moves. Each file goes to `<project folder>/<SUB>/<name>`:
+  `SUB` is `--into`, else the first plugin `promote_target` answer
+  ([plugins.md](plugins.md)), else none (the project folder itself). `SUB` is
+  relative and stays inside the project folder (`..` or an absolute path is
+  refused).
+- **What moves**: the files named, from the library, videos or another
+  project folder. A symlink, a folder, a sidecar (it moves with its file), a
+  file outside those folders, one already where it would go, and one scan
+  flagged, quarantined or staged are refused and listed. It reads no file's
+  content.
+- **The move is refile's** ([dates.md](dates.md#re-filing-a-fixed-file-refile)):
+  a dry run until `--yes`; a rename of the file and its `.xmp` together, on
+  the same filesystem only (a project folder on another drive is refused,
+  never copied and deleted); nothing at the destination is ever replaced (a
+  taken name gets the next free `<stem>_<n>`); every record of the path is
+  rekeyed; folders the move empties are removed. The photo or video is never
+  written.
+- **Recorded and undoable**: each run goes in `refiles.json` with
+  `kind: "promote"`, so erase, forget, trash and sweep-erased drop it as they
+  do a refile. `promote --undo [ID]` (the last promote by default, a dry run
+  until `--yes`) puts the files back; `refile --undo` never takes back a
+  promote, nor `promote --undo` a refile.
+- **Tags**: the sidecar is moved, not rewritten. Run `media-intake tag-files`
+  on the new paths to give them the project's `Project|` tag.
+- **Plugins**: `after_promote(moves)` is called once after the moves (and
+  after an undo's), never on a dry run.
+- Under the library lock (`intake.LOCKED`), the dry run too.
 
 ## Dates
 
@@ -670,6 +711,75 @@ gallery ([gallery.md](gallery.md), "Burst stacks") stack a burst whose shots
 are further apart than the 2 s gap, and never join two bursts with different
 ids. It is only read: nothing writes it to a sidecar.
 
+### Live Photos
+
+An iPhone Live Photo is two files: the still (`.HEIC`, `.HEIF`, `.JPG` or
+`.JPEG`) and a short `.MOV`. `plan.json` records each half's partner as
+`live_pair` (the partner's `rel` in the same batch, else `null`), and Apple's
+pairing id as `content_id` (else `null`): exiftool's `ContentIdentifier` (the
+still's MakerNotes tag, the MOV's QuickTime Keys tag) or `MediaGroupUUID`
+(the same id kept as a macOS extended attribute), read in the same exiftool
+run as the date. Without exiftool, ffprobe reads the MOV's
+`com.apple.quicktime.content.identifier`; Pillow reads none for a still. The
+same plain-token rule as a burst id applies. `media_intake/live_photos.py`
+pairs them:
+
+1. **Same `content_id`** (case-insensitive), whatever the names and times:
+   the MOV pairs with every still that has it (a HEIC and a JPG copy of it
+   both name the MOV; the MOV names the still with its own folder and stem,
+   else the first by name). Two MOVs with one id pair nothing by id.
+2. **Fallback**, when either side has no id: same folder, same stem
+   (`IMG_1234.HEIC` + `IMG_1234.MOV`, case-insensitive), capture times at
+   most 3 s apart (the MOV starts about 1.5 s before the still), and the same
+   device when both record one. Two different ids never pair; two stills of
+   one stem (`IMG_1.HEIC` and `IMG_1.JPG`) without ids pair neither, since
+   which one is the Live Photo is unknown.
+
+**Deleting one half is refused.** `trash`, `forget`, `to-records --finish`
+and the gallery's Trash and Erase refuse when a file named is half of a Live
+Photo whose other half is still on disk and was not named too: the message
+names each partner ("IMG_1234.HEIC goes with .../IMG_1234.MOV"), and nothing
+goes. The CLI refuses before anything is asked or deleted; the gallery checks
+when the confirm dialog's button is pressed (after you confirm), and shows the
+refusal in that dialog before any job starts. Select both halves to delete the Live
+Photo whole. To drop only one half on purpose (keep the still, lose the
+motion), the CLI takes `--split-live-photo`: each kept partner is named in
+the output, and a dry run's command to copy keeps the flag. The gallery has no
+such switch. Refusing was picked over adding the partner to the selection
+silently: a delete never grows past what you chose. The gallery shows a pair
+as one tile with a Live badge, and its Trash and Erase take both halves and
+say so in the confirmation ([gallery.md](gallery.md), "Live Photos"), so
+there the refusal fires only for a pair the gallery doesn't know.
+
+The guard reads every batch's `plan.json` (the filed place `dst`, a review
+copy's `dst`, and `lib_dst` once released). `refile` rewrites those places,
+so a pair follows a refile. A plan written before `plan` recorded
+`live_pair` is paired when the guard reads it, by the same rules, from the
+plan's own date, device and ContentIdentifier (no file is opened; a plan that
+predates `content_id` pairs by name and clock only). A file no batch plan
+lists (put in the library by hand, or by another tool) is not guarded; no
+scan reads pairs back from the files themselves. A partner already gone is
+nothing to keep together.
+
+**A broken `plan.json` refuses.** When a batch's `plan.json` exists but
+cannot be read, a still or MOV (`.heic`, `.heif`, `.jpg`, `.jpeg`, `.mov`)
+named to `trash`, `forget` or the gallery's Trash and Erase is refused, with
+the plan's path: it may list that file's other half. Restore the plan from a
+backup, or move it aside (that batch's files are then not guarded); the
+CLI's `--split-live-photo` goes ahead without the check. Other kinds of file
+are not held up.
+
+**Quarantine.** `erase BATCH` checks its quarantined files the same way: one
+half of a pair in quarantine whose other half is filed, released or in the
+review folder is refused before it asks, naming that half. Both halves in
+quarantine are erased together. To erase the pair whole, `forget` the other
+half too (it is not refused, since its partner is no longer in the library),
+or pass `--split-live-photo` to `erase` to keep it. The review page runs
+`erase` without the flag, so its Erase stops there too and logs why. `erase`
+also refuses, saying so, when the batch's own `plan.json` cannot be read.
+The review page's burst "Keep this one" runs `trash` and so is
+refused the same way when a shot's partner is filed elsewhere.
+
 ### Devices
 
 Each file's device comes from its EXIF/QuickTime `Make`, `Model` and serial
@@ -875,6 +985,11 @@ own path ([records.md](records.md)).
   The text index of photos (`<state>/ocr-text.db`, [search.md](search.md),
   "Text in photos") is dropped the same way, by sha256, and `verify-gone`
   fails while a row of erased content is left.
+- **Plugins.** After the deletes, `erase`, `forget` and `sweep-erased --yes`
+  call each plugin's `after_erase(shas, paths)`, and `trash --yes` its
+  `after_trash`, so a plugin drops its own records ([plugins.md](plugins.md)).
+  A plugin that fails never stops the erase; the coverage report lists it
+  under "left".
 - **verify-gone.** The erase log keeps checksum and size, no names, so
   `verify-gone [BATCH]` repeats the sweep read-only and exits 1 if anything is
   left (including orphaned sidecars, gallery thumbnails and gallery video
@@ -1275,6 +1390,7 @@ own namespace; your tags win.
 | `XMP-mediaintake:Caption`, `XMP-mediaintake:CaptionModel` (not a tag: a one-sentence description and the model's tag) | `captions` (`captions.py`; [search.md](search.md), "Local captions") | its own fields; tagging never touches them; `captions --redo` replaces them |
 | `AI\|bestshot/cover`, `AI\|bestshot/not-best` | `best-shot` (`best_shot.py`; [gallery.md](gallery.md), "Best shot") | its own, replaced on every run; never written to a file you decided on, named, used or protected |
 | `Used\|<slug>` | `mark-used` | never removed |
+| `Album\|<name>` | you (the gallery's albums: [gallery.md](gallery.md), "Albums") | never touched by a tool; only the gallery's album actions add, rename or remove them |
 | `People\|<Name>`, `Pets\|<Name>` | `people tag` and `pets tag` ([recognition.md](recognition.md)), only for names you gave or confirmed | removes only tags it wrote that no longer apply; never re-adds one you removed from the sidecar; your own `People\|` and `Pets\|` tags are never touched |
 | `Calibrate\|<label>\|yes`, `Calibrate\|<label>\|no` | you (the gallery's "+ tag") | never touched by a tool; only `calibrate` reads them ([configuration.md](configuration.md), "Calibrating label thresholds") |
 
@@ -1383,6 +1499,9 @@ Rejected:
   video), whether exiftool reads it without `-ee`, and the Make/Model a real
   GoPro MP4 reports. Tested on synthetic EXIF only. A camera whose serial
   isn't read gets the model-only id.
+- Live Photos: the exiftool tag names (`ContentIdentifier`, `MediaGroupUUID`)
+  are from exiftool's Apple and QuickTime tag tables; pairing was tested on
+  synthetic metadata and placeholder files, not on a real iPhone export.
 - GoPro chapter naming follows GoPro's documented file naming; it was not
   checked against a real card, nor were a real long recording's per-chapter
   timestamps.
@@ -1447,7 +1566,7 @@ Rejected:
 
 `python3 -I -m unittest discover -s tests` (synthetic media, a throwaway HOME,
 a hermetic config), or one module: `python3 -I -m unittest discover -s tests -p test_intake.py`
-(also `test_intake_output`: the progress lines of stage, plan, apply and tag by count, none naming a file, and the `next:` line for a clean, quarantined and review batch, on a terminal and off it, the plan and apply summary lines in words, a wrong batch name on each command, a missing or empty source, steps out of order, the missing-detector message, and the quarantine hint by batch kind; `test_dates`, `test_datecheck` (check-dates' rules and fix-dates' writes and undo, [dates.md](dates.md)), `test_devices`, `test_sources`, `test_exports` (Google Takeout and iCloud export metadata), `test_tagging`, `test_config`, and `test_device_case`: offload,
+(also `test_intake_output`: the progress lines of stage, plan, apply and tag by count, none naming a file, and the `next:` line for a clean, quarantined and review batch, on a terminal and off it, the plan and apply summary lines in words, a wrong batch name on each command, a missing or empty source, steps out of order, the missing-detector message, and the quarantine hint by batch kind; `test_dates`, `test_live_photos` (Live Photo pairing by ContentIdentifier and by name and clock, `plan`'s `live_pair`, and `trash`, `forget` and the gallery refusing one half), `test_datecheck` (check-dates' rules and fix-dates' writes and undo, [dates.md](dates.md)), `test_devices`, `test_sources`, `test_exports` (Google Takeout and iCloud export metadata), `test_tagging`, `test_config`, and `test_device_case`: offload,
 erase and trash on fake MTP, gphoto2 and drive trees with case-only collisions, in the manifests or only in the live listing, and a listing that fails; `test_device_ops_media_kinds`:
 stage, plan, apply, erase, offload and verify-gone with photos, videos and a mix from a phone, a GoPro card,
 a drive, a laptop folder and the drive queue, and erase's and offload's prompts (a wrong answer or closed

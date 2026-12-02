@@ -18,13 +18,14 @@ erase-everywhere path), my tags, Rotate (XMP-tiff:Orientation in the sidecar
 only), Set event, all on one item or a selection, and Share (share-safe copies: intake.py
 share-copy into a new folder under --share-out, default ~/Pictures/share-safe, as a
 job, then that folder opened in the file manager; also on each tile and in the large view). A left sidebar holds the views with counts (/api/facets): Library, Trash
-suggestions, any tab a plugin adds (plugins.py gallery_views(), docs/plugins.md),
+suggestions, Free up space (space.py's report, read-only; its lists open in the grid), any tab a plugin adds (plugins.py gallery_views(), docs/plugins.md),
 the quick views Favorites, Added in the last 30 days, Possible child, Untagged, Dates to check (check-dates'
-report, datecheck.py; Fix date writes through fix-dates' code, undoable), and the Events (Event|
+report, datecheck.py; Fix date writes through fix-dates' code, undoable), On this day (on_this_day.py), and the Events (Event|
 tags; rename and merge rewrite only those, in the sidecars that have them; each shown by
 a display name kept in <state>/event-names.json, never two alike), and Places (your named places,
 places.py: Add a place here… in the large view, "probably here" for a file without GPS; the page
-never gets a coordinate, docs/places.md); then
+never gets a coordinate, docs/places.md) with the Map (map_view.py: the GPS points as dots on a plain SVG,
+no map tiles, nothing fetched; a dot opens its items, the bbox filter); then
 search, the filters and Keyboard shortcuts; its right edge drags (or arrow keys) to a
 width kept per browser. Bursts (bursts.py over the plan entries intake wrote) show in
 the timeline as one stack per burst: a cover with a count badge, X opens or closes it,
@@ -64,6 +65,7 @@ import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import albums  # noqa: E402  (Albums: Album|<name> sidecar tags; the App mixin)
 import bursts  # noqa: E402  (burst groups: pure functions over date, device, dHash, burst id)
 import event_names  # noqa: E402  (display names per event: <state>/event-names.json)
 from event_names import write_private_bytes  # noqa: E402
@@ -72,10 +74,14 @@ import intake  # noqa: E402  (constants, sidecar helpers, trash_allowed, exiftoo
 import jobs  # noqa: E402  (trash / erase run as a detached job: <state>/jobs/gallery.*)
 import library_lock  # noqa: E402  (Keep, my tags, Rotate write sidecars under the library lock)
 import label  # noqa: E402  (flagged / refused: stdlib only at import)
+import on_this_day  # noqa: E402  (On this day: today's month and day in past years)
 import owner  # noqa: E402  (owner decisions: Owner|keep / not-trash / trash)
 import vlm_trash  # noqa: E402  (TRASH_MIN, junk_score, REASON_WORDS: stdlib only at import)
 import places  # noqa: E402  (My places: Place|<name>, <state>/places.json)
+import raw_preview  # noqa: E402  (DNG / GPR: the embedded preview JPEG, cached by sha256)
+import map_view  # noqa: E402  (the Map view: GPS points on a plain SVG, no tiles; the bbox= filter)
 import plugins  # noqa: E402  (extra tabs: gallery_views())
+import text_search  # noqa: E402  (Text in photos: search --text's code, stdlib only)
 import recog  # noqa: E402  (people and pets: the store, names, suggestions, crops; numpy only when used)
 import review_ui as R  # noqa: E402  (server guards, media with Range, sizes)
 
@@ -103,7 +109,7 @@ PROXY_POLL = 0.2  # seconds between looks at a proxy being written (its size, a 
 # Namespaces "my tag" never writes or removes (docs/intake.md, "Tags: who writes what"). People| / Pets| are
 # recognition's: named, taken out and unnamed in the naming view, shown in the large view's People / Pets line.
 TOOL_PREFIXES = ("project|", "source|", "event|", "place|", "label|", "review|", "ai|", "used|", "owner|", "people|",
-                 "pets|")
+                 "pets|", "album|")
 TAG_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
 DEG = {1: 0, 6: 90, 3: 180, 8: 270}
 ORIENT = {0: 1, 90: 6, 180: 3, 270: 8}
@@ -112,6 +118,14 @@ SUGGEST_MIN = vlm_trash.TRASH_MIN  # Suggested junk's line for a vision-check ve
 WHY_LABEL, WHY_COPY, WHY_BEST = "label", "copy", "not-best"
 BEST_COVER, NOT_BEST = "AI|bestshot/cover", "AI|bestshot/not-best"  # best_shot.py's tags (best_shot.COVER, NOT_BEST)
 OPENER = "xdg-open"  # the desktop's default app (found on PATH): media the browser can't decode, a Share's folder
+# Free up space (space.py): the note over the grid when a section's files are listed (the space filter)
+SPACE_NOTES = {
+    "videos": "Free up space: the library's videos, largest first. Trash or Erase what you don't need.",
+    "copies": "Free up space: exact copies, each set side by side, the biggest saving first. Keep one of each and "
+              "Trash the rest.",
+    "near": "Free up space: files apply set aside as near-duplicates that were kept into the library since, largest "
+            "first.",
+}
 RECENT_DAYS = 30  # "Added in the last 30 days": filed into the library in the last N days (inode change time)
 UNDO_KEEP = 50  # the last N undoable actions (Keep, Favorite, my tags, Rotate, Set event) this server can still undo
 # Share-safe export (intake.py share-copy --out): each export gets a new dated folder under this one.
@@ -243,7 +257,21 @@ def scan_library(missed=None):
         load_sidecar(it)
     items.sort(key=lambda it: (it["date"], it["path"]), reverse=True)
     attach_bursts(items, index)
+    attach_live(items)
     return items, skipped
+
+
+def attach_live(items, state=None):
+    """Give every item `live`: the indexes of the other halves of its iPhone Live Photo among items (the still
+    and its MOV, live_photos.library_groups over the plan.json records, the deletion guard's source), else [];
+    and `live_hide`: True on a MOV whose still is an item, so the still's tile stands for both. No file is
+    opened. Returns the number of items in a pair."""
+    by = {it["path"]: n for n, it in enumerate(items)}
+    gs = intake.live_photos.library_groups(list(by), state or STATE)
+    for it in items:
+        it["live"] = [by[p] for p in gs.get(it["path"], ())]
+        it["live_hide"] = it.get("media") == "video" and any(items[j].get("media") == "photo" for j in it["live"])
+    return sum(1 for it in items if it["live"])
 
 
 # ---------------------------------------------------------------- burst stacks
@@ -402,10 +430,13 @@ def _pil_jpeg(im, px, delta, quality=80):
     return b.getvalue()
 
 
-def image_jpeg(path, px, delta):
+def image_jpeg(path, px, delta, sha=None):
+    """JPEG bytes of a photo at most px, turned delta on top of its own orientation. A RAW photo (DNG, GPR)
+    with its content's sha is drawn from the preview JPEG it embeds (raw_preview.py), else as before."""
     from PIL import Image
+    src = raw_preview.preview(path, sha) if sha and raw_preview.is_raw(path) else None
     try:
-        with Image.open(path) as im:
+        with Image.open(src or path) as im:
             im.draft("RGB", (px * 2, px * 2))
             return _pil_jpeg(im, px, delta)
     except Exception:
@@ -918,6 +949,7 @@ UNDO_SCOPE = {
     "event": dict(tags=lambda t: t.startswith("Event|"), orient=False, xevent=True, rating=False),
     "rotate": dict(tags=lambda t: False, orient=True, xevent=False, rating=False),
     "favorite": dict(tags=lambda t: False, orient=False, xevent=False, rating=True),
+    "album": dict(tags=lambda t: t.startswith(albums.PREFIX), orient=False, xevent=False, rating=False),
 }
 RATING_RE = re.compile(r"^-?\d{1,2}(?:\.\d{1,3})?$")  # an xmp:Rating an undo may write back
 
@@ -940,11 +972,14 @@ WORDS = {
     # filter sections and their chips
     "filter": {"kind": "Kind", "ym": "When", "project": "Project", "source": "Source", "place": "Place",
                "event": "Event", "label": "Looks like", "mine": "My tag", "review": "Flags", "ai": "Junk check",
-               "used": "Used", "added": "Added", "myplace": "My place", "dates": "Date check", "who": "Person or pet"},
+               "used": "Used", "added": "Added", "myplace": "My place", "dates": "Date check", "who": "Person or pet",
+               "day": "On this day", "space": "Free up space", "album": "Album", "bbox": "Map"},
+    # Free up space's sections (the space filter's values), as its page and the filter chip name them
+    "space": {"videos": "Largest videos", "copies": "Exact copies", "near": "Near-copies kept in the library"},
     # a tool tag's namespace, shown as "<word>: <value>" in the large view (Owner| is not shown there:
     # the Details row says "Marked Keep")
     "ns": {"Project": "Project", "Source": "Source", "Event": "Event", "Place": "Place", "Label": "Looks like",
-           "Used": "Used in", "AI": "Junk check", "Review": "Flag"},
+           "Used": "Used in", "AI": "Junk check", "Review": "Flag", "Album": "Album"},
     # whole tags with their own words
     "tag": {"Review|maybe-trash": "Tagged as junk", "Review|child-in-shot": "Possible child",
             "Review|vlm-keep": "Junk check: Judged fine"},
@@ -956,9 +991,9 @@ WORDS = {
     "job": {"trash": "Trash", "erase": "Erase", "share": "Share",
             "forget": "Erase", "share-copy": "Share"},
     # the sidebar views
-    "view": {"lib": "Library", "sug": "Suggested junk", "fav": "Favorites",
+    "view": {"lib": "Library", "sug": "Suggested junk", "space": "Free up space", "fav": "Favorites",
              "recent": f"Added in the last {RECENT_DAYS} days", "child": "Possible child", "untagged": "Untagged",
-             "dates": "Dates to check", "names": "Name faces and pets"},
+             "dates": "Dates to check", "day": "On this day", "names": "Name faces and pets", "map": "Map"},
     # Dates to check's groups: check-dates' kinds (datecheck.TITLES)
     "dates": {k: datecheck.TITLES[k] for k in datecheck.DATE_KINDS},
     # people and pets (docs/recognition.md, docs/words.md "People and pets"): per kind its sidebar heading (also
@@ -1121,6 +1156,13 @@ def named_heads(named):
     return heads, alias
 
 
+def who_key(tag):
+    """A People|<Name> / Pets|<Name> tag as the sidebar counts and filters it: its prefix and the name's
+    recog.name_key, so People|Rex and People|rex are one name there (named_heads' rule)."""
+    pre, _, name = tag.partition("|")
+    return pre + "|" + recog.name_key(name)
+
+
 class Rec:
     """The recognition store as the gallery sees it: opened only when its file exists (never created here), one
     connection shared by the server's threads, every use under self.lock. A store deleted (or replaced) since is
@@ -1216,7 +1258,11 @@ class Rec:
     # ------------------------------------------ read
     def facet(self, tagged):
         """The sidebar's People & Pets: per kind the owner names with the number of library items tagged with
-        each (tagged: {tag: count}), clusters still to name and suggestions waiting. None without a store."""
+        each (tagged: {who_key: count}), clusters still to name and suggestions waiting. None without a store.
+        Spellings with one recog.name_key ("Rex" and "rex") are one entry, shown as named_heads picks for the
+        Named view, with their counts together; alias: {shown: [the other spellings]}, for those with any; spell:
+        {other spelling: [its own clusters, its own suggestions]} (files are counted per name, all spellings
+        together: a file's tag spelling isn't kept apart)."""
         with self.lock:
             c = self.conn()
             if c is None:
@@ -1234,15 +1280,22 @@ class Rec:
                             per[r["name"]][1] += 1
                         else:
                             per[r["name"]][0].add(r["cluster"])
-                    names = sorted(((n, tagged.get(pre + n, 0), len(v[0]), v[1]) for n, v in per.items() if v[0]),
+                    heads, alias = named_heads([dict(name=n) for n, v in per.items() for _ in v[0]])
+                    spells = collections.defaultdict(list)  # every spelling of a key, suggestion-only ones too
+                    for n in per:
+                        spells[recog.name_key(n)].append(n)
+                    names = sorted(((h, tagged.get(pre + k, 0), len(set().union(*(per[n][0] for n in spells[k]))),
+                                     sum(per[n][1] for n in spells[k])) for k, h in heads.items()),
                                    key=lambda x: (-x[1], x[0].casefold()))
                     todo = c.execute("SELECT COUNT(*) FROM (SELECT cluster FROM detections WHERE kind=? AND cluster IS "
                                      "NOT NULL GROUP BY cluster HAVING SUM(name IS NOT NULL) = 0)",
                                      (k,)).fetchone()[0]
                     sugg = c.execute("SELECT COUNT(*) FROM detections WHERE kind=? AND how='suggested' AND name != ?",
                                      (k, recog.IGNORED)).fetchone()[0]
-                    out.append(dict(kind=k, prefix=pre, names=[list(x) for x in names], unnamed=todo, suggestions=sugg,
-                                    run=self.run(c, k)))
+                    spell = {n: [len(per[n][0]), per[n][1]] for al in alias.values() for n in al}
+                    out.append(dict(kind=k, prefix=pre, names=[list(x) for x in names], alias=alias, spell=spell,
+                                    unnamed=todo,
+                                    suggestions=sugg, run=self.run(c, k)))
             except sqlite3.Error:
                 return None
         return dict(kinds=out) if out else None
@@ -1641,7 +1694,7 @@ class Rec:
         return changed
 
 
-class App:
+class App(albums.AlbumsMixin):  # Albums (albums.py): add, remove, rename, merge, Share album
     def __init__(self, items, drive=None, views=(), share_out=None):
         self.items = items
         self.share_out = os.path.abspath(share_out or SHARE_OUT)
@@ -1666,6 +1719,7 @@ class App:
         self.text_checked = threading.Event()
         self.stop = threading.Event()
         self.rec = Rec()  # people and pets: off until the recognition store exists
+        self.space_lists = None  # Free up space: {section: [[id, ...], ...]} as space.for_gallery last listed them
 
     # ---------------------------------------------- semantic search availability
     def check_text(self):
@@ -1695,9 +1749,52 @@ class App:
                 out.append((float(m.group(1)), self.by_path[m.group(2)]))
         return out
 
+    def text_hits(self, q):
+        """Text in photos: ([item id], note) of the library files whose photo text or local caption holds every
+        word of q, best first: text_search.find, the code search --text runs, in this process (stdlib only, no
+        model). Flagged, quarantined, erased and trashed content never matches; listing drops gone items."""
+        key = ("text", q)
+        if key not in self.search_cache:
+            try:
+                found = text_search.find(q, STATE)
+            except text_search.Unreadable as e:
+                return [], (f"The text index can't be read ({e}): check ocr-text.db in the state folder, or delete "
+                            "it and run media-intake index --text")
+            self.search_cache[key] = [self.by_path[p] for _, p in found if p in self.by_path]
+            if len(self.search_cache) > 16:
+                self.search_cache.pop(next(iter(self.search_cache)))
+        return self.search_cache[key], f"Text in photos: {q}"
+
     # ---------------------------------------------- items
     def live(self, i):
         return 0 <= i < len(self.items) and not self.items[i]["gone"]
+
+    # Live Photos (attach_live): one tile per pair, the still's; Trash, Erase, Share and Keep take both halves
+    def live_hidden(self, it):
+        """A Live Photo's MOV while its still is in the library: never a tile, a count or a match of its own."""
+        return bool(it.get("live_hide")) and any(self.live(j) and self.items[j]["media"] == "photo"
+                                                 for j in it.get("live", ()))
+
+    def live_video(self, it):
+        """The id of a still's Live Photo MOV that is in the library, else None."""
+        if it["media"] != "photo":
+            return None
+        return next((j for j in it.get("live", ()) if self.live(j) and self.items[j]["media"] == "video"), None)
+
+    def with_live(self, ids):
+        """ids (from targets) and the other halves, live and on disk, of every Live Photo among them, so an action
+        on a tile never leaves one half behind (live_photos.refusals)."""
+        out, have = list(ids), set(ids)
+        for i in ids:
+            for j in self.items[i].get("live", ()):
+                if j not in have and self.live(j) and os.path.isfile(self.items[j]["path"]):
+                    out.append(j)
+                    have.add(j)
+        return out
+
+    def tiles(self, ids):
+        """How many tiles ids are: a Live Photo pair counts once."""
+        return sum(1 for i in ids if not self.live_hidden(self.items[i]))
 
     def sha_of(self, it):
         if not it.get("sha"):
@@ -1721,7 +1818,7 @@ class App:
             if os.path.isfile(dst):
                 return dst
             data = video_jpeg(it["path"], THUMB_PX, delta) if it["media"] == "video" else \
-                image_jpeg(it["path"], THUMB_PX, delta)
+                image_jpeg(it["path"], THUMB_PX, delta, sha)
             if not data:
                 it["nothumb"] = True
                 return None
@@ -1837,6 +1934,12 @@ class App:
         it.pop("nothumb", None)
 
     def summary(self, i, it):
+        row = self._summary(i, it)
+        if self.live_video(it) is not None:
+            row["lp"] = True  # a Live Photo: the tile's "Live" badge; Trash, Erase, Share and Keep take its MOV too
+        return row
+
+    def _summary(self, i, it):
         return dict(id=i, m=it["media"], d=it["date"], mo=it["date"][:7], n=os.path.basename(it["path"]),
                     c=it["ai_trash"], r=it["ai_why"], f=[t[7:] for t in it["tags"] if t in ("Review|maybe-trash", "Review|child-in-shot")]
                     + (["kept"] if it["kept"] else []) + (["trashed copy"] if it["trashed"] else [])
@@ -1874,18 +1977,27 @@ class App:
                     used=it["used"], kept=it["kept"], fav=it["fav"], has_xmp=it["has_xmp"],
                     heic=it["ext"] in R.CONVERT_IMG and it["show"] == "none",  # no pillow-heif: a thumbnail only
                     gps=it["gps"] is not None, myplaces=it["myplaces"], probably=self.probably(i),
-                    who=self.who(it, appear))
+                    who=self.who(it, appear), live=self.live_detail(it))
+
+    def live_detail(self, it):
+        """The large view's Play Live: a still's Live Photo MOV ({id, src, name}), else None."""
+        j = self.live_video(it)
+        if j is None:
+            return None
+        mv = self.items[j]
+        return dict(id=j, src=f"/m/{j}" if mv["show"] == "video" else None, name=os.path.basename(mv["path"]))
 
     def facets(self):
-        c = {k: collections.Counter() for k in ("project", "source", "event", "place", "label", "month", "mine")}
+        c = {k: collections.Counter() for k in ("project", "source", "event", "place", "label", "month", "mine", "album")}
         counts = collections.Counter()  # the sidebar's view and option counts (whole library, not cross-filtered)
         scores = collections.Counter()  # Judged junk by junk score: the page counts those at or above its slider
         recent = time.time() - RECENT_DAYS * 86400
+        today = on_this_day.today()
         dated = self.date_findings()
         who = collections.Counter()  # People|<Name> / Pets|<Name> tags: the sidebar's People & Pets counts
         n = 0
         for it in self.items:
-            if it["gone"]:
+            if it["gone"] or self.live_hidden(it):  # a Live Photo counts once, as its still
                 continue
             n += 1
             t = it["tags"]
@@ -1904,6 +2016,7 @@ class App:
             counts["suggest:lower"] += self.suggested(it, 0.0) and not self.suggested(it)
             counts["recent"] += it.get("ctime", 0) >= recent
             counts["dates"] += it["path"] in dated
+            counts["day"] += on_this_day.matches(it["date"], today)
             for k in ("project", "source", "place"):
                 if it[k]:
                     c[k][it[k]] += 1
@@ -1915,9 +2028,9 @@ class App:
                 c["label"][t] += 1
             for t in it["mine"]:
                 c["mine"][t] += 1
-            for t in it["tags"]:
-                if t.startswith(WHO_PREFIXES):
-                    who[t] += 1
+            c["album"].update(albums.albums_of(it["tags"]))  # the sidebar's Albums list
+            for w in {who_key(x) for x in it["tags"] if x.startswith(WHO_PREFIXES)}:  # Rex and rex: once
+                who[w] += 1
         out = {k: sorted(v.items(), key=lambda x: (-x[1], x[0])) for k, v in c.items()}
         out["month"] = sorted(c["month"].items(), reverse=True)
         self.text_checked.wait(timeout=0.05)
@@ -1990,6 +2103,12 @@ class App:
             fs = self.date_findings().get(it["path"])
             if not fs or (f["dates"] != "all" and f["dates"] not in {x.get("kind") for x in fs}):
                 return False
+        if f.get("day"):  # On this day: today's month and day in a past year (on_this_day.py)
+            try:
+                if not on_this_day.matches(it["date"], on_this_day.target(f["day"])):
+                    return False
+            except ValueError:
+                return False
         if f.get("kind") in ("photo", "video") and it["media"] != f["kind"]:
             return False
         for k in ("project", "source", "place"):
@@ -1997,13 +2116,18 @@ class App:
                 return False
         if f.get("event") and f["event"] not in self.events_of(it):
             return False
+        if f.get("album") and f["album"] not in albums.albums_of(t):
+            return False
         if f.get("myplace") and f.get("_myplace") not in it["myplaces"]:  # listing() resolved the id to its name
+            return False
+        if f.get("bbox") and not map_view.inside_box(it["gps"], f["bbox"]):  # a cluster on the Map
             return False
         if f.get("label") and f["label"] not in it["labels"]:
             return False
         if f.get("mine") and f["mine"] not in it["mine"]:
             return False
-        if f.get("who") and f["who"] not in t:  # a person or pet: the People|<Name> / Pets|<Name> tag you confirmed
+        if f.get("who") and f["who"] not in t and who_key(f["who"]) not in {
+                who_key(x) for x in t if x.startswith(WHO_PREFIXES)}:  # a person or pet: its tag, in any spelling
             return False
         if f.get("ym") and not it["date"].startswith(f["ym"]):
             return False
@@ -2070,7 +2194,19 @@ class App:
         ids = None
         q = (f.get("q") or "").strip()[:200]
         sim = f.get("similar")
-        if sim not in (None, ""):
+        if f.get("space"):  # Free up space: one section's files, largest first (a search narrows it by words)
+            ids, ranked = self.space_ids(f["space"]), True
+            words = q.casefold().split()
+            if q and f.get("qtext"):  # Text in photos narrows it by the words in the photos, as the chip says
+                hits, tnote = self.text_hits(q)
+                hits = set(hits)
+                ids = [i for i in ids if self.live(i) and i in hits]
+                # the index unreadable: say so (it would look like no match), else the section's own note
+                note = SPACE_NOTES.get(f["space"]) if tnote == f"Text in photos: {q}" else tnote
+            else:
+                ids = [i for i in ids if self.live(i) and self.text_match(self.items[i], words)]
+                note = SPACE_NOTES.get(f["space"])
+        elif sim not in (None, ""):
             try:
                 si = int(sim)
             except ValueError:
@@ -2090,6 +2226,9 @@ class App:
                     return dict(total=0, items=[], ranked=True, note=f"Find similar didn't work: {e}")
             ids, ranked = [i for _, i in self.search_cache[key]], True
             note = f"Similar to {os.path.basename(self.items[si]['path'])}"
+        elif q and f.get("qtext"):  # Text in photos: the words in photos and local captions, as search --text
+            ids, note = self.text_hits(q)
+            ranked = True
         elif q:
             self.text_checked.wait(timeout=30)
             if self.text_why is None:
@@ -2114,7 +2253,7 @@ class App:
             junk = None
             if f.get("view") == "suggest":
                 junk = self.junk_summary([i for i in ids if self.live(i)], f)
-            ids = [i for i in ids if self.live(i) and self.matches(self.items[i], f)]
+            ids = [i for i in ids if self.live(i) and not self.live_hidden(self.items[i]) and self.matches(self.items[i], f)]
             if f.get("view") == "suggest":
                 ids.sort(key=lambda i: self.junk_rank(self.items[i]))
                 ranked = True
@@ -2145,6 +2284,29 @@ class App:
             out["junk"] = junk
         return out
 
+    def space(self):
+        """Free up space (GET /api/space): the `space` report's sections over these items (space.for_gallery);
+        keeps each section's ids for the grid's space filter. Read-only."""
+        import space  # here: space imports gallery
+        page, lists = space.for_gallery(self)
+        with self.lock:
+            self.space_lists = lists
+        return page
+
+    def space_ids(self, section):
+        """The grid's space filter: a section's ids, largest first, as Free up space last listed them (listed
+        now if it hasn't been). A copy set with one file left in the library is no longer a copy, so it drops."""
+        if section not in ("videos", "copies", "near"):
+            return []
+        if self.space_lists is None:
+            self.space()
+        out = []
+        for group in self.space_lists.get(section, []):
+            live = [i for i in group if self.live(i)]
+            if section != "copies" or len(live) > 1:
+                out += live
+        return out
+
     def matching(self, f):
         """Select all N matching: every item the grid lists for these filters, search and view, in grid order, as
         {id, n (name), f (flags), fav, b, bc (its burst stack, when stacked)}: what the selection and the Trash
@@ -2155,7 +2317,7 @@ class App:
         out = self.listing(dict(f, offset="0", limit=str(MAX_TARGETS)), most=MAX_TARGETS)
         if out["total"] > MAX_TARGETS:
             return dict(total=out["total"], items=[], too_many=True, most=MAX_TARGETS)
-        keep = ("id", "n", "f", "fav", "b", "bc")
+        keep = ("id", "n", "f", "fav", "b", "bc", "lp")
         return dict(total=out["total"], items=[{k: r[k] for k in keep if k in r} for r in out["items"]],
                     too_many=False, most=MAX_TARGETS)
 
@@ -2326,7 +2488,7 @@ class App:
 
     def keep(self, ids):
         with self.writing("keep"), self.lock:
-            ids = self.targets(ids)
+            ids = self.with_live(self.targets(ids))
             before = self.snapshots(ids)
             blocks = []
             for i in ids:
@@ -2339,7 +2501,7 @@ class App:
             self.run_exiftool(blocks)
             self.refresh(ids)
             # Owner|keep + Owner|not-trash added; Review|maybe-trash and Owner|trash removed (docs/gallery.md)
-            n = len(ids)
+            n = self.tiles(ids)
             return self.journal("keep", before, f"Kept {n}. {'It' if n == 1 else 'They'} won't be suggested "
                                                 "as junk again.")
 
@@ -2419,6 +2581,16 @@ class App:
             if quiet:
                 return None
             raise RuntimeError(str(e)) from None
+
+    def map_data(self):
+        """The Map view (map_view.build): the live items' GPS points clustered on a plain SVG, your places as
+        labelled markers, and how many items have no location. Screen positions only, never a coordinate."""
+        with self.lock:
+            live = [it for it in self.items if not it["gone"]]
+        st = self.place_store(quiet=True)
+        mine = [(p["name"], p["lat"], p["lon"]) for p in st.places.values()] if st else []
+        return dict(map_view.build([it["gps"] for it in live if it["gps"] is not None], mine),
+                    without=sum(it["gps"] is None for it in live))
 
     def my_places(self):
         """([dict(id, name, n)] for the sidebar, most files first; "" or why they can't be read)."""
@@ -2862,7 +3034,7 @@ class App:
                 for i in ids:
                     self.drop_thumb(self.items[i])
             what = {"keep": "Keep", "tag": "the tag", "rotate": "Rotate", "event": "Set event",
-                    "favorite": "Favorite"}[kind]
+                    "favorite": "Favorite", "album": "the album change"}[kind]
             return dict(result=f"undid {what} on {len(ids)}", ids=ids, kind=kind, thumbs=kind == "rotate")
 
     # ---------------------------------------------- trash / erase (a detached jobs.py job, one at a time)
@@ -2968,32 +3140,44 @@ class App:
             out["dest"] = self.shown(d)  # a Share this server started: its folder, for a page that re-attached
         return out
 
-    def trash(self, ids, confirm):
-        if confirm is not True:
-            raise ValueError("confirm the trash")
+    def trash_paths(self, ids):
+        """The ids Trash would take (with their Live Photo halves) and their paths, or ValueError before anything
+        starts: a file outside the library, or half of a Live Photo the gallery doesn't know as a pair."""
         with self.lock:
-            ids = self.targets(ids)
+            ids = self.with_live(self.targets(ids))
             paths = [self.items[i]["path"] for i in ids]
             bad = [p for p in paths if not intake.trash_allowed(p) or under_state(p)]
             if bad:
                 raise ValueError(f"{len(bad)} items are not library files")
+            live = intake.live_photos.refusals(paths, STATE)  # never one half of a Live Photo alone
+            if live:
+                raise ValueError(intake.live_photos.refusal_message(live, "trashing", whole=LIVE_WHOLE))
+            return ids, paths
+
+    def trash(self, ids, confirm):
+        if confirm is not True:
+            raise ValueError("confirm the trash")
+        ids, paths = self.trash_paths(ids)
         self.start_job("trash", [["trash", *paths, "--yes"]], ids)
-        return f"trashing {len(ids)}"
+        return f"trashing {self.tiles(ids)}"
 
     def erase(self, ids, confirm):
         if confirm != "ERASE":
             raise ValueError("type ERASE to confirm")
         with self.lock:
-            ids = self.targets(ids)
+            ids = self.with_live(self.targets(ids))
             paths = [self.items[i]["path"] for i in ids]
             roots = [os.path.realpath(r) + os.sep for r in ROOTS]
             bad = [p for p in paths if under_state(p) or os.path.islink(p)
                    or not any(os.path.realpath(p).startswith(r) for r in roots)]
             if bad:
                 raise ValueError(f"{len(bad)} items are not library files")
+            live = intake.live_photos.refusals(paths, STATE)
+            if live:
+                raise ValueError(intake.live_photos.refusal_message(live, "erasing", whole=LIVE_WHOLE))
         args = ["forget", *paths, "--yes"] + (["--drive", self.drive] if self.drive else [])
         self.start_job("erase", [args], ids)
-        return f"erasing {len(ids)} everywhere"
+        return f"erasing {self.tiles(ids)} everywhere"
 
     def share_dir(self):
         """A new, empty folder for one share-safe export: <share_out>/<date>-<time>[-N], 0700. Never inside a
@@ -3019,7 +3203,7 @@ class App:
         """Share-safe copies of the selection: intake.py share-copy (all metadata and GPS stripped) as a job, into
         a new folder. Returns the folder, never the copies' contents. Originals and sidecars are only read."""
         with self.lock:
-            ids = self.targets(ids)
+            ids = self.with_live(self.targets(ids))
             paths = []
             for i in ids:
                 p = self.library_file(i)
@@ -3117,27 +3301,47 @@ class App:
         """Suggested junk's Apply: Keep (sidecar, now) then Trash (job). A file marked Trash that is a favorite or
         kept by the time Apply runs (starred or kept since the mark, on this page, another one or in digiKam:
         its sidecar is re-read here) is skipped, never trashed, and the reply says so ("trashed": the ids the
-        job got). Plain Trash (/api/trash) isn't held back: it is asked for item by item and confirmed."""
+        job got). A Live Photo goes as a pair (with_live), so the pair is skipped when either half is a favorite
+        or kept (its short video starred in digiKam, say). Trash that would be refused (not a library file, half
+        a Live Photo) is refused before Keep writes anything: Apply never half-applies. Plain Trash (/api/trash)
+        isn't held back: it is asked for item by item and confirmed."""
         if trash and confirm is not True:
             raise ValueError("confirm the trash")
-        msg, sent = [], []
-        if keep:
-            r = self.keep(keep)
-            msg.append(r["result"] if isinstance(r, dict) else r)  # Apply offers no Undo (it may trash too)
-        if trash:
-            with self.lock:
-                ids = self.targets(trash)
-                self.refresh(ids)
-                skipped = [i for i in ids if self.items[i]["fav"] or self.items[i]["kept"]]
-                sent = [i for i in ids if i not in skipped]
+        msg, sent, skipped = [], [], []
+        with self.lock:  # no star lands between the check and the job (an RLock: keep and trash take it again)
+            if trash:
+                sent, skipped = self.unheld(trash)
                 if sent:
-                    self.trash(sent, confirm)  # under the same lock: no star lands between the check and the job
+                    self.trash_paths(sent)  # refused here, before Keep writes a sidecar
+            if keep:
+                r = self.keep(keep)
+                msg.append(r["result"] if isinstance(r, dict) else r)  # Apply offers no Undo (it may trash too)
+            if trash:
+                sent, skipped = self.unheld(trash)  # Keep may have just kept one marked Trash too
+                if sent:
+                    self.trash(sent, confirm)
                     msg.append(f"Trashing {len(sent)}.")
                 if skipped:
                     msg.append(f"Skipped {len(skipped)}: favorite/kept.")
         if not msg:
             raise ValueError("nothing decided")
         return dict(result=" ".join(msg), trashed=sent)
+
+    def unheld(self, ids):
+        """(sent, skipped) of ids marked Trash: skipped when it, or the other half of its Live Photo, is a favorite
+        or kept now (sidecars re-read)."""
+        ids = self.targets(ids)
+        self.refresh(self.with_live(ids))
+        held = [i for i in ids if any(self.items[j]["fav"] or self.items[j]["kept"] for j in self.with_live([i]))]
+        return [i for i in ids if i not in held], held
+
+
+# The gallery's Live Photo refusal: a tile takes the other half it knows (App.with_live), so a refusal means that half
+# is not in the gallery's library (moved out, or in a folder the gallery doesn't show) and can't be selected here.
+LIVE_WHOLE = ("The other half is not in the gallery's library, so it can't be selected here: put it back in the "
+              "library and reload, or delete both together in a terminal (media-intake trash, or forget to erase, "
+              "naming both files)")
+
 
 def view_list(views):
     """Plugin tab dicts, checked: id a slug, title text, script a string."""
@@ -3159,7 +3363,8 @@ def page(app):
 
 
 # Sidecar edits on a selection whose reply carries the items' new grid summaries ("items").
-REDRAW = ("/api/keep", "/api/favorite", "/api/tag", "/api/rotate", "/api/event/set", "/api/dates/fix")
+REDRAW = ("/api/keep", "/api/favorite", "/api/tag", "/api/rotate", "/api/event/set", "/api/dates/fix", "/api/album/add",
+          "/api/album/remove")
 
 
 class Handler(R.Handler):
@@ -3204,12 +3409,21 @@ class Handler(R.Handler):
         elif path == "/api/list":
             app.sync()
             self.json(200, app.listing(f))
+        elif path == "/api/map":  # the Map view: dots on a plain SVG, nothing fetched from anywhere (map_view.py)
+            app.sync()
+            self.json(200, app.map_data())
+        elif path == "/api/space":  # Free up space: the report's sections (read-only; the grid acts on them)
+            app.sync()
+            self.json(200, app.space())
         elif path == "/api/matching":  # Select all N matching: every match's id, beyond the pages loaded
             app.sync()
             try:
                 self.json(200, app.matching(f))
             except ValueError as e:
                 self.json(400, {"error": str(e)})
+        elif path == "/api/backup":  # the sidebar's Backup: read-only, from the records (docs/backup.md)
+            import backup_health
+            self.json(200, backup_health.summary())
         elif path == "/api/job":
             try:
                 since = max(0, int(f.get("since") or 0))
@@ -3266,7 +3480,10 @@ class Handler(R.Handler):
                 else:
                     self.media(dict(path=src, mime=mime))
             else:
-                data = image_jpeg(it["path"], PREVIEW_PX, 0) if it["media"] == "photo" else None
+                try:
+                    data = image_jpeg(it["path"], PREVIEW_PX, 0, app.sha_of(it)) if it["media"] == "photo" else None
+                except OSError:
+                    data = None
                 if not data:
                     self.reply(404, "404\n")
                     return
@@ -3381,6 +3598,11 @@ class Handler(R.Handler):
             "/api/event/rename": lambda: app.rename_event(body.get("from"), body.get("to")),
             "/api/event/merge": lambda: app.merge_events(body.get("from"), body.get("into")),
             "/api/event/name": lambda: app.name_event(body.get("event"), body.get("name")),
+            "/api/album/add": lambda: app.album_add(body.get("ids"), body.get("album")),
+            "/api/album/remove": lambda: app.album_remove(body.get("ids"), body.get("album")),
+            "/api/album/rename": lambda: app.rename_album(body.get("from"), body.get("to")),
+            "/api/album/merge": lambda: app.merge_albums(body.get("from"), body.get("into")),
+            "/api/album/share": lambda: app.share_album(body.get("album")),
             "/api/place/add": lambda: app.place_add(body.get("id"), body.get("name"), body.get("radius")),
             "/api/place/probable": lambda: app.place_probable(body.get("id"), body.get("place"), body.get("yes")),
             "/api/decide": lambda: app.decide(body.get("keep") or [], body.get("trash") or [], body.get("confirm")),
@@ -3621,12 +3843,12 @@ kbd{font:600 11px/1 ui-monospace,monospace;border:1px solid currentColor;border-
 .plrad select{height:34px;max-width:100%;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 8px}
 .evmore{align-self:flex-start;margin:2px 10px}
 .yrmore{margin:4px 10px}
-#evbar,#whobar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 24px 0}
+#evbar,#whobar,#albar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 24px 0}
 #junkbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:12px 24px 0}
 #junkbar label{font-size:14px;color:var(--mut)}
 #junkbar select{height:34px;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 8px}
 #junkbar .jf{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}
-#evbar .evt,#whobar .evt{font-weight:600;margin-right:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+#evbar .evt,#whobar .evt,#albar .evt{font-weight:600;margin-right:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 #evbar .evslug{color:var(--mut);font-family:ui-monospace,monospace;font-size:13px;margin-right:4px;min-width:0;overflow-wrap:anywhere}
 /* People & Pets: the filtered view's bar, the sidebar's pencil, the first-time hint, the name menu, Named's groups */
 #whobar .whosub{color:var(--mut);font-size:14px;margin-right:4px;min-width:0;overflow-wrap:anywhere}
@@ -3658,6 +3880,7 @@ kbd{font:600 11px/1 ui-monospace,monospace;border:1px solid currentColor;border-
 #q{width:100%;height:36px;padding:0 10px 0 34px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 #q:focus-visible{outline-offset:0}
 .hint{font-size:12px;color:var(--mut);margin:6px 2px 0}
+.qtext{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut);margin:6px 2px 0;cursor:pointer}
 .hint summary{cursor:pointer;list-style:none}
 .hint summary::-webkit-details-marker{display:none}
 .hint summary::after{content:" (why)";color:var(--acc)}
@@ -3665,6 +3888,7 @@ kbd{font:600 11px/1 ui-monospace,monospace;border:1px solid currentColor;border-
 #filters{padding:6px 0 16px}
 /* the foot: page help, not a view; pushed to the bottom when the sidebar is short */
 .sb-foot{margin-top:auto;padding:8px 10px;border-top:1px solid var(--line)}
+#bkh summary{list-style:none;cursor:pointer}#bkh summary::-webkit-details-marker{display:none}#bkhb{padding:0 8px 6px;overflow-wrap:anywhere}#bkhb code{display:block;margin:4px 0;font-size:11px;user-select:all}.collapsed #bkhb{display:none}
 /* the drag handle on the sidebar's right edge (desktop, expanded only) */
 #sbresize{position:fixed;top:0;bottom:0;left:calc(var(--sbw) - 4px);width:8px;z-index:16;cursor:col-resize;touch-action:none;background:none}
 #sbresize::after{content:"";position:absolute;top:0;bottom:0;left:3px;width:2px;background:transparent;transition:background .1s}
@@ -3750,10 +3974,11 @@ output{font-variant-numeric:tabular-nums;color:var(--fg);font-weight:600}
 #hgone:hover{background:var(--hover);color:var(--fg)}
 #note{margin:10px 0 0}
 main{padding:4px 24px 48px;flex:1 0 auto}
+/* a tile is its own stacking context (isolation), so its checkbox, star and labels never paint over the sticky month heading */
 h2.month{position:sticky;top:var(--hh);z-index:2;margin:0;padding:16px 0 8px;font-size:14px;font-weight:650;background:var(--bg)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--tile),1fr));gap:6px}
 [data-view=sug] .grid{grid-template-columns:repeat(auto-fill,minmax(max(var(--tile),220px),1fr));gap:10px}
-.tile{position:relative;aspect-ratio:1;background:var(--card);border-radius:8px;overflow:hidden;cursor:pointer;outline:3px solid transparent;outline-offset:-3px;transition:outline-color .1s}
+.tile{position:relative;isolation:isolate;aspect-ratio:1;background:var(--card);border-radius:8px;overflow:hidden;cursor:pointer;outline:3px solid transparent;outline-offset:-3px;transition:outline-color .1s}
 .tile img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s}
 .tile:hover img{transform:scale(1.03)}
 .tile:focus-visible{outline:3px solid var(--acc);outline-offset:-3px;border-radius:8px}
@@ -3872,6 +4097,13 @@ body.marqing,body.marqing *{user-select:none;-webkit-user-select:none}
 .arrow:hover{background:rgba(255,255,255,.18)}
 #vprev{left:12px}#vnext{right:12px}
 #conv{position:absolute;left:50%;bottom:72px;transform:translateX(-50%);z-index:3;max-width:calc(100% - 32px);border-radius:8px;background:rgba(0,0,0,.72);color:#fff;padding:8px 14px;font-size:14px;text-align:center;pointer-events:none}
+/* Live Photos: the tile's "Live" badge beside the checkbox; the large view's Play Live button */
+.tile .live{position:absolute;left:38px;top:7px;z-index:2;background:rgba(0,0,0,.62);color:#fff;font-size:12px;font-weight:700;letter-spacing:.02em;border-radius:999px;padding:1px 8px;pointer-events:none}
+@media (pointer:coarse){.tile .live{left:46px;top:11px}}
+@media (forced-colors:active){.tile .live{border:1px solid CanvasText}}
+#vlive{position:absolute;left:8px;bottom:8px;z-index:3;border:0;border-radius:999px;background:rgba(0,0,0,.62);color:#fff;padding:6px 14px;font-size:14px;font-weight:700;cursor:pointer}
+#vlive[aria-pressed=true]{background:var(--acc);color:var(--on-acc)}
+#media>video.livev{pointer-events:none}
 #unmute{position:absolute;left:16px;top:16px;z-index:3;border:0;border-radius:8px;background:rgba(0,0,0,.6);color:#fff;padding:6px 12px;font-size:14px}
 #info{width:360px;flex:none;overflow-y:auto;background:#16171b;border-left:1px solid #2a2b31;padding:16px 18px 24px;font-size:14px;display:flex;flex-direction:column;gap:16px}
 #info .ihead{display:flex;gap:8px;align-items:flex-start}
@@ -3906,6 +4138,18 @@ dl.dt dd{margin:0;word-break:break-word}
 #who p{margin:0 0 6px;overflow-wrap:anywhere}#who .link{color:#8ab0ff;font-size:14px}#who .wk{color:#9a9ba3}
 @media (max-width:760px){#viewer.on{display:block;overflow-y:auto;overscroll-behavior:contain}#stage{height:88vh;height:88dvh}#info{width:auto;overflow:visible;border-left:0;border-top:1px solid #2a2b31}#media{inset:8px}.arrow{width:36px;height:52px}
  #vclose{position:fixed;top:8px;right:8px;z-index:6;width:44px;height:44px;background:rgba(0,0,0,.6);color:#fff}}
+
+/* ---------------------------------------------------------------- Free up space (in #plugin): read-only sections */
+#map{padding:16px 24px 40px;display:flex;flex-direction:column;gap:10px}#map h2{margin:0;font-size:20px}#map p{margin:0}
+#map svg{width:100%;height:auto;max-height:75vh;border:1px solid var(--line);border-radius:8px}
+#map .mbg{fill:transparent}#map .mgl{stroke:currentColor;stroke-opacity:.15;stroke-width:1}#map .mgt{fill:currentColor;fill-opacity:.6;font-size:12px}
+#map .mcl{cursor:pointer}#map .mcl circle{fill:var(--acc);fill-opacity:.75;stroke:var(--panel);stroke-width:1.5}#map .mcl:hover circle,#map .mcl:focus circle{fill-opacity:1}
+#map .mcl:focus{outline:none}#map .mcl:focus-visible circle{stroke:currentColor;stroke-width:3}#map .mcl text{fill:var(--panel);font-size:11px;font-weight:600;text-anchor:middle;pointer-events:none}
+#map .mpl path{fill:#d9480f;stroke:var(--panel);stroke-width:1}#map .mpl text{fill:currentColor;font-size:13px;font-weight:600;paint-order:stroke;stroke:var(--panel);stroke-width:3px}
+#space{padding:16px 24px 40px;max-width:760px;display:flex;flex-direction:column;gap:14px}
+#space h2{margin:0;font-size:20px}#space p{margin:0}
+.spsec{padding:12px 14px;background:var(--card);border-radius:10px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.spsec h3{margin:0;font-size:16px}.spsec ul{margin:0;padding-left:18px}.spsec code{overflow-wrap:anywhere}
 
 /* ---------------------------------------------------------------- people and pets: the naming view (in #plugin) */
 #names{padding:16px 24px 40px;display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -3999,9 +4243,15 @@ dl.dt dd{margin:0;word-break:break-word}
  #vtitle{font-size:16px}
  #count,.size .ic{display:none}
  #ball{padding:0 9px}
- #chips,#evbar,#whobar,#junkbar{padding:10px 12px 0}#note,#helpb{padding:0 12px}
+ #chips,#evbar,#whobar,#albar,#junkbar{padding:10px 12px 0}#note,#helpb{padding:0 12px}
  main{padding:4px 12px 40px}
- .grid{gap:4px}
+ /* a tile at least 106 px wide: its corner taps (44 px each, the checkbox top left, the star bottom right) stay 8 px clear of its centre, so a tap there opens it (2 x (44 + 8) = 104, and a pixel either side) */
+ .grid{gap:4px;grid-template-columns:repeat(auto-fill,minmax(max(var(--tile),106px),1fr))}
+ /* the burst stack's compact ×N button on every phone tile, as on any tile under 150 px (the container query above): a phone tile can be wider now, and its 44 px tap is the button, not the badge */
+ .tile .bx{display:flex}.tile .bx~.badge,.tile .bx~.x{display:none}.tile .badge{font-size:0;padding:2px 7px}
+ .tile .badge::before{content:"×" attr(data-count);font-size:12px}.tile .badge[data-pos]::before{content:attr(data-pos) "/" attr(data-count)}
+ .tile .bx.open{background:var(--panel);color:var(--fg);border:1px solid var(--acc)}
+ [data-view=sug] .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}  /* Suggested junk: two columns */
  #actionbar{margin:0 4px;bottom:8px;padding:8px 4px;gap:6px}
  #actionbar .btn{padding:0 9px}
  #actionbar kbd,#actionbar .sep{display:none}
@@ -4025,6 +4275,7 @@ dl.dt dd{margin:0;word-break:break-word}
  .tile .star{width:44px;height:44px;right:44px;bottom:0}
  .tile .tshare{width:44px;height:44px;right:0;bottom:0}
  .tile:has(.star) .flag{bottom:50px;max-width:calc(100% - 12px);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}  /* a phone tile is too narrow beside two 44 px taps: above them, at most two lines so it stays inside the tile (the whole text is its title and in the large view) */
+ .tile .flag{pointer-events:none}  /* a label, not a control: on a phone a tap on it goes to the photo beneath, which opens it (its full text is in the large view) */
  .tile .bx{top:8px;right:8px}
  .tile .bx::after{content:"";position:absolute;inset:-8px}
  .link::after{content:"";position:absolute;inset:-11px -8px}
@@ -4047,6 +4298,7 @@ dl.dt dd{margin:0;word-break:break-word}
  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
  <symbol id="i-lib" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+ <symbol id="i-disk" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="2.5"/><path d="M4.5 6v12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V6M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></symbol>
  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/></symbol>
  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
@@ -4065,6 +4317,7 @@ dl.dt dd{margin:0;word-break:break-word}
  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></symbol>
  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 12v7.5h14V12"/></symbol>
+ <symbol id="i-drive" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="8" rx="2"/><path d="M7 12h.01M11 12h6"/></symbol>
  <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
 </svg>
 <aside id="sidebar" aria-label="Views and filters">
@@ -4075,6 +4328,7 @@ dl.dt dd{margin:0;word-break:break-word}
  <nav id="views" aria-label="Views">
   <button type="button" class="nv" data-v="lib" title="Library"><svg class="ic"><use href="#i-lib"/></svg><span class="lbl">Library</span><span class="rl" aria-hidden="true">Library</span><span class="ct" id="c-lib"></span></button>
   <button type="button" class="nv" data-v="sug" title="Suggested junk"><svg class="ic"><use href="#i-trash"/></svg><span class="lbl">Suggested junk</span><span class="rl" aria-hidden="true">Junk</span><span class="ct" id="c-sug"></span></button>
+  <button type="button" class="nv" data-v="space" title="Free up space: what takes room, and lists to act on"><svg class="ic"><use href="#i-disk"/></svg><span class="lbl">Free up space</span><span class="rl" aria-hidden="true">Space</span></button>
   <div id="ptabs"></div>
   <div class="nvhead">Quick views</div>
   <button type="button" class="nv" data-v="fav" title="Favorites"><svg class="ic"><use href="#i-star"/></svg><span class="lbl">Favorites</span><span class="rl" aria-hidden="true">Favorites</span><span class="ct" id="c-fav"></span></button>
@@ -4082,8 +4336,10 @@ dl.dt dd{margin:0;word-break:break-word}
   <button type="button" class="nv" data-v="child" title="Possible child"><svg class="ic"><use href="#i-child"/></svg><span class="lbl">Possible child</span><span class="rl" aria-hidden="true">Child</span><span class="ct" id="c-child"></span></button>
   <button type="button" class="nv" data-v="untagged" title="Untagged"><svg class="ic"><use href="#i-tag"/></svg><span class="lbl">Untagged</span><span class="rl" aria-hidden="true">No tags</span><span class="ct" id="c-untagged"></span></button>
   <button type="button" class="nv" data-v="dates" title="Dates to check"><svg class="ic"><use href="#i-cal"/></svg><span class="lbl">Dates to check</span><span class="rl" aria-hidden="true">Dates</span><span class="ct" id="c-dates"></span></button>
+  <button type="button" class="nv" data-v="day" title="On this day: taken on today's date in past years"><svg class="ic"><use href="#i-cal"/></svg><span class="lbl">On this day</span><span class="rl" aria-hidden="true">This day</span><span class="ct" id="c-day"></span></button>
   <div id="evsec"><div class="nvhead">Events</div><div id="evlist"></div></div>
-  <div id="plsec"><div class="nvhead">Places</div><div id="pllist"></div></div>
+  <div id="alsec"><div class="nvhead">Albums</div><div id="allist"></div></div>
+  <div id="plsec"><div class="nvhead">Places</div><button type="button" class="nv" data-v="map" title="Map: where your photos were taken (no map tiles, nothing fetched)"><svg class="ic"><use href="#i-pin"/></svg><span class="lbl">Map</span><span class="rl" aria-hidden="true">Map</span></button><div id="pllist"></div></div>
   <div id="recsec" hidden><div class="nvhead">People &amp; Pets</div><p id="rechint" class="rechint" hidden><span>Click a name to see its photos; its <svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg><span class="vh">pencil</span> button renames it.</span><button type="button" class="link" id="rechintx">Got it</button></p><div id="reclist"></div>
    <button type="button" class="nv" data-v="names" title="Name faces &amp; pets"><svg class="ic"><use href="#i-face"/></svg><span class="lbl">Name faces &amp; pets</span><span class="rl" aria-hidden="true">Names</span><span class="ct" id="c-names"></span></button></div>
   <button type="button" class="nv railonly" id="rsearch" title="Search (/)"><svg class="ic"><use href="#i-search"/></svg><span class="vh">Search</span><span class="rl" aria-hidden="true">Search</span></button>
@@ -4091,6 +4347,7 @@ dl.dt dd{margin:0;word-break:break-word}
  </nav>
  <div class="sb-search">
   <div class="field"><svg class="ic"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search media" aria-label="Search" autocomplete="off"></div>
+  <label class="qtext" title="Search the words in photos and their local captions (media-intake search --text)"><input type="checkbox" id="qtext"> Text in photos</label>
   <div id="qhint" class="hint" hidden></div>
  </div>
  <div id="filters" role="region" aria-label="Filters">
@@ -4098,6 +4355,7 @@ dl.dt dd{margin:0;word-break:break-word}
   <div id="fsecs"></div>
  </div>
  <div class="sb-foot">
+  <details id="bkh"><summary class="nv" title="Backup health"><svg class="ic"><use href="#i-drive"/></svg><span class="lbl">Backup</span><span class="ct" id="c-bkh"></span></summary><div id="bkhb" class="hint" aria-live="polite"></div></details>
   <button type="button" class="nv" id="bkeys" title="Keyboard shortcuts (?)" aria-keyshortcuts="?" aria-haspopup="dialog"><svg class="ic"><use href="#i-keys"/></svg><span class="lbl">Keyboard shortcuts</span><span class="ct"><kbd>?</kbd></span></button>
  </div>
 </aside>
@@ -4114,6 +4372,7 @@ dl.dt dd{margin:0;word-break:break-word}
  </header>
  <div id="chips" aria-label="Active filters" hidden></div>
  <div id="evbar" role="toolbar" aria-label="Event" hidden><span class="evt" id="evname"></span><span class="evslug" id="evslug" title="The event's name in the sidecars" hidden></span><button type="button" class="btn" id="evlabel">Display name…</button><button type="button" class="btn" id="evren">Rename…</button><button type="button" class="btn" id="evmerge">Merge into…</button></div>
+ <div id="albar" role="toolbar" aria-label="Album" hidden><span class="evt" id="alname"></span><button type="button" class="btn" id="alren">Rename…</button><button type="button" class="btn" id="almerge">Merge into…</button><button type="button" class="btn share" id="alshare">Share album</button></div>
  <div id="whobar" role="toolbar" aria-label="Person or pet" hidden><span class="evt" id="whoname"></span><span class="whosub" id="whosub"></span><button type="button" class="btn" id="whoren">Rename…</button><button type="button" class="btn" id="whomerge">Merge into…</button><button type="button" class="btn" id="whosugg">Review suggestions</button><button type="button" class="btn" id="whorm">Remove name…</button></div>
  <div id="junkbar" role="group" aria-label="Narrow the suggestions" hidden>
   <span class="jf"><label for="jwhy">Why</label><select id="jwhy"></select></span>
@@ -4130,7 +4389,7 @@ dl.dt dd{margin:0;word-break:break-word}
    <button type="button" class="btn" id="bmore" aria-label="More…" aria-expanded="false" aria-controls="selmore"><span class="lg">More…</span><span class="sm" aria-hidden="true">⋯</span></button>
    <div id="selmore" role="group" aria-label="More actions" hidden>
     <button type="button" class="btn" id="bfav" title="Star the selection as favorites (F toggles)">★ Favorite <kbd>F</kbd></button><button type="button" class="btn" id="bunfav" title="Take the selection out of Favorites">☆ Unfavorite</button>
-    <button type="button" class="btn" id="btag">+ tag</button><button type="button" class="btn" id="buntag">− tag</button><button type="button" class="btn" id="bevent">Set event…</button><button type="button" class="btn" id="bfixdate" hidden>Fix date…</button><button type="button" class="btn" id="brot">Rotate ⟳</button><button type="button" class="btn" id="bshare">Share</button>
+    <button type="button" class="btn" id="btag">+ tag</button><button type="button" class="btn" id="buntag">− tag</button><button type="button" class="btn" id="bevent">Set event…</button><button type="button" class="btn" id="balbum">Add to album…</button><button type="button" class="btn" id="bunalbum" hidden>Remove from album</button><button type="button" class="btn" id="bfixdate" hidden>Fix date…</button><button type="button" class="btn" id="brot">Rotate ⟳</button><button type="button" class="btn" id="bshare">Share</button>
    </div>
    <button type="button" class="btn" id="bnone" aria-label="Clear selection (Esc)"><span class="lg">Clear</span><span class="sm" aria-hidden="true">✕</span> <kbd>Esc</kbd></button></span>
   </div>
@@ -4146,7 +4405,7 @@ dl.dt dd{margin:0;word-break:break-word}
  <aside id="info" aria-label="Details"></aside>
 </div>
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mh" data-dialog="confirm"><div class="box"><h3 id="mh"></h3><div id="mb"></div>
- <p id="mfieldp" hidden><label for="mfield" id="mflabel"></label><input id="mfield" list="evnames" autocomplete="off" spellcheck="false"><datalist id="evnames"></datalist><datalist id="mytags"></datalist><datalist id="recnames"></datalist></p>
+ <p id="mfieldp" hidden><label for="mfield" id="mflabel"></label><input id="mfield" list="evnames" autocomplete="off" spellcheck="false"><datalist id="evnames"></datalist><datalist id="alnames"></datalist><datalist id="mytags"></datalist><datalist id="recnames"></datalist></p>
  <p id="mtype" hidden>Type <b>ERASE</b> in capital letters to confirm: <input id="mtyped" autocomplete="off" spellcheck="false" aria-label="Type ERASE" aria-describedby="mhint"></p>
  <p id="mhint" class="warn" role="status" hidden></p>
  <p id="mstatus" role="status" hidden></p><pre id="mout" hidden></pre>
@@ -4164,6 +4423,8 @@ dl.dt dd{margin:0;word-break:break-word}
 <div class="modal" id="keys" role="dialog" aria-modal="true" aria-labelledby="kh"><div class="box"><h3 id="kh">Keyboard shortcuts</h3>
  <p class="note">Keys act on the page, never while you type in a field. Esc closes this list.</p>
  <h4>Grid</h4><dl>
+  <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move focus to the previous / next tile, or the one above / below (Library and Suggested junk alike; the grid is one Tab stop)</dd>
+  <dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>The first / last tile loaded</dd>
   <dt><kbd>Enter</kbd></dt><dd>Open the focused tile in the large view</dd>
   <dt><kbd>Space</kbd></dt><dd>Select or unselect the focused tile (<kbd>Shift</kbd>+<kbd>Space</kbd>: the range from the last one)</dd>
   <dt>Shift+click, Ctrl+click</dt><dd>Select a range; tick or untick one tile</dd>
@@ -4184,14 +4445,14 @@ dl.dt dd{margin:0;word-break:break-word}
  </dl>
  <h4>Large view</h4><dl>
   <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous / next item (over a closed stack's hidden shots)</dd>
-  <dt><kbd>Space</kbd></dt><dd>Play / pause a video</dd>
+  <dt><kbd>Space</kbd></dt><dd>Play / pause a video; on a Live Photo, play its short video</dd>
   <dt><kbd>K</kbd> <kbd>T</kbd> <kbd>E</kbd></dt><dd>Keep, Trash, Erase the item shown (in Suggested junk, K and T mark it and go to the next)</dd>
   <dt><kbd>F</kbd></dt><dd>Favorite or unfavorite the item shown</dd>
   <dt><kbd>R</kbd> / <kbd>Shift</kbd>+<kbd>R</kbd></dt><dd>Rotate clockwise / anticlockwise (the sidecar only)</dd>
   <dt><kbd>Esc</kbd></dt><dd>Close the large view</dd>
  </dl>
  <h4>Suggested junk</h4><dl>
-  <dt><kbd>←</kbd> <kbd>↑</kbd> / <kbd>→</kbd> <kbd>↓</kbd> <kbd>J</kbd></dt><dd>Move the outline</dd>
+  <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>J</kbd></dt><dd>Move the outline (it is the focused tile; <kbd>J</kbd> the next one)</dd>
   <dt><kbd>K</kbd> <kbd>T</kbd></dt><dd>Mark the outlined tile Keep / Trash, like its Keep and Trash buttons (nothing changes until Apply); with no outline yet, the tile under the pointer, or the first is outlined</dd>
   <dt><kbd>Shift</kbd>+<kbd>K</kbd> / <kbd>Shift</kbd>+<kbd>T</kbd></dt><dd>Mark every tile from the last one given that mark to the outlined one (a Shift-click on Keep or Trash does too; a tile marked the other way keeps its mark)</dd>
   <dt>Drag</dt><dd>From a tile's Keep or Trash: give that mark to every tile the rectangle touches</dd>
@@ -4222,7 +4483,7 @@ let F={aimin:"0.7"};
 // Suggested junk's own narrowing (the bar above its grid): Why (a reason) and the vision check's Junk score floor
 const JLINE="0.7",JMINS=[["0.9","0.9 or more"],["0.8","0.8 or more"],[JLINE,"0.7 or more (default)"],["0.5","0.5 or more"],["0.3","0.3 or more"],["0","Any score"]];
 let J={why:"",min:JLINE};
-const ACTIVE=["kind","ym","project","source","place","myplace","event","label","mine","review","ai","used","added","dates","who"];
+const ACTIVE=["kind","ym","project","source","place","myplace","event","album","label","mine","review","ai","used","added","dates","who","day","space","bbox"];
 // internal names -> the words shown: gallery.py WORDS, the one place (no Owner|, Review|, Label| in the page's text)
 const WORDS=__WORDS__;
 const NAMES=WORDS.filter;
@@ -4239,19 +4500,19 @@ function plainTag(t){if(Object.prototype.hasOwnProperty.call(WORDS.tag,t))return
  return (WORDS.ns[ns]||ns)+": "+v.split("|").join(" › ")}
 VIEWS.forEach(v=>{TITLES["p-"+v.id]=v.title});
 const activeKeys=()=>ACTIVE.filter(k=>F[k]);
-const plugView=()=>view.startsWith("p-")||view==="names";  // not the grid: a plugin's tab, or naming faces and pets
+const plugView=()=>view.startsWith("p-")||view==="names"||view==="space"||view==="map";  // not the grid: a plugin's tab, naming faces and pets, Free up space or the Map
 async function api(path,body){const o={credentials:"same-origin"};if(body!==undefined){o.method="POST";o.headers={"Content-Type":"application/json","X-CSRF":CSRF};o.body=JSON.stringify(body)}
  const r=await fetch(path,o);let j={};try{j=await r.json()}catch(e){}
  if(!r.ok){const er=new Error(j.error||("HTTP "+r.status));er.busy=!!j.busy;er.status=r.status;throw er}return j}
 function filt(){const f={};for(const k of ACTIVE.concat(["aimin","days"]))if(F[k])f[k]=F[k];
- if(f.ai!=="trash")delete f.aimin;if(f.used!=="unused")delete f.days;const q=$("#q").value.trim();if(q)f.q=q;if(simId!==null){f.similar=simId;delete f.q}
+ if(f.ai!=="trash")delete f.aimin;if(f.used!=="unused")delete f.days;const q=$("#q").value.trim();if(q)f.q=q;if(q&&$("#qtext").checked)f.qtext="1";if(simId!==null){f.similar=simId;delete f.q;delete f.qtext}
  if(view==="sug"){f.view="suggest";if(J.why)f.why=J.why;f.jmin=J.min}return f}
 function qs(o){return Object.entries(o).map(([k,v])=>encodeURIComponent(k)+"="+encodeURIComponent(v)).join("&")}
 function monthName(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLocaleString(undefined,{month:"long",year:"numeric"})}
 function monthOnly(k){const [y,m]=k.split("-");return new Date(+y,+m-1,1).toLocaleString(undefined,{month:"long"})}
 function chipVal(k){const v=F[k];if(k==="kind")return v==="photo"?"Photos":"Videos";if(k==="ym")return v.length===4?v:monthName(v);if(k==="review")return REVIEW[v]||v;
  if(k==="ai")return v==="trash"?WORDS.score+" ≥ "+(+F.aimin||0).toFixed(2):AIV[v]||v;if(k==="used")return v==="used"?"in a post":(F.days?"not in "+F.days+" days":"never");
- if(k==="added")return "last "+v+" days";if(k==="myplace")return plName(v);if(k==="dates")return v==="all"?"all":WORDS.dates[v]||v;if(k==="who")return whoName(v);if(k==="event")return evLabel(v);return v}
+ if(k==="added")return "last "+v+" days";if(k==="myplace")return plName(v);if(k==="dates")return v==="all"?"all":WORDS.dates[v]||v;if(k==="day")return v==="today"?"today":v;if(k==="space")return WORDS.space[v]||v;if(k==="bbox")return "an area you picked";if(k==="who")return whoName(v);if(k==="event")return evLabel(v);return v}
 // ---------------------------------------------------------------- sidebar: layout
 const mqPhone=matchMedia("(max-width:760px)");let railPref=LS.get("rail","0")==="1",drawer=false;
 function layout(){const ph=mqPhone.matches,col=ph?!drawer:railPref;document.body.classList.toggle("collapsed",col);document.body.classList.toggle("overlay",ph&&drawer);
@@ -4341,11 +4602,11 @@ async function loadFacets(tries){facets=await api("/api/facets");const fc=facets
  renderOpts("review",Object.keys(REVIEW).map(v=>[v,c["review:"+v]||0]),v=>REVIEW[v]);
  renderOpts("ai",Object.keys(AIV).map(v=>[v,v==="trash"?judgedAt(F.aimin):c["ai:"+v]||0]),v=>AIV[v]);
  renderOpts("used",[["used",c["used:used"]||0],["unused",c["used:unused"]||0]],v=>v==="used"?WORDS.flag.used:"Not used");
- renderWhen();renderEvents();renderPlaces();renderMyTags();renderRec();
+ renderWhen();renderEvents();renderAlbums();renderPlaces();renderMyTags();renderRec();
  $("#ck-all").textContent=fmt(facets.total);$("#ck-photo").textContent=fmt(c["kind:photo"]);$("#ck-video").textContent=fmt(c["kind:video"]);
  $("#c-lib").textContent=fmt(facets.total);$("#c-sug").textContent=fmt(c.suggest);$("#c-recent").textContent=fmt(c.recent);$("#c-fav").textContent=fmt(c["review:favorite"]);
  $('.nv[data-v=sug]').title=WORDS.view.sug+": the vision check's junk verdicts, files tagged as junk and copies of photos you trashed"+(c["suggest:lower"]?" ("+fmt(c["suggest:lower"])+" more with a lower junk score inside)":"");
- $("#c-child").textContent=fmt(c["review:child-in-shot"]);$("#c-untagged").textContent=fmt(c["review:untagged"]);$("#c-dates").textContent=fmt(c.dates||0);
+ $("#c-child").textContent=fmt(c["review:child-in-shot"]);$("#c-untagged").textContent=fmt(c["review:untagged"]);$("#c-dates").textContent=fmt(c.dates||0);$("#c-day").textContent=fmt(c.day||0);
  $('.nv[data-v=recent]').title=WORDS.view.recent+" (by when each file was filed, not when it was taken)";
  const h=$("#qhint");h.replaceChildren();h.hidden=!facets.search;
  if(facets.search){const checking=/^checking/.test(facets.search);const d=el("details"),s=el("summary",null,checking?"Checking the search model…":"Semantic search off: tags and names only");
@@ -4364,6 +4625,24 @@ function renderEvents(){const L=$("#evlist");L.replaceChildren();const ev=(facet
  show.forEach(([n,c])=>{const b=el("button","nv");b.type="button";b.dataset.ev=n;b.title="Event: "+n;b.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-cal"/></svg>');b.append(el("span","lbl",evLabel(n)),el("span","ct",fmt(c)));
   b.onclick=()=>{F={aimin:F.aimin,event:n};$("#q").value="";setView("lib");if(mqPhone.matches&&drawer){drawer=false;layout()}};L.append(b)});
  if(ev.length>EVSHOW){const m=el("button","link evmore",evAll?"Fewer events":"All "+fmt(ev.length)+" events");m.type="button";m.onclick=()=>{evAll=!evAll;renderEvents();syncUI()};L.append(m)}}
+// ---------------------------------------------------------------- albums (Album|<name> tags, albums.py): the sidebar list, add, remove, rename, merge, Share album
+function renderAlbums(){const L=$("#allist");L.replaceChildren();const al=(facets&&facets.facets.album)||[];
+ $("#alnames").replaceChildren(...al.map(([n])=>{const o=el("option");o.value=n;return o}));
+ if(!al.length){L.append(el("div","empty","No albums yet. Select photos, then More… and Add to album…"));return}
+ al.forEach(([n,c])=>{const b=el("button","nv");b.type="button";b.dataset.al=n;b.title="Album: "+n;b.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-lib"/></svg>');b.append(el("span","lbl",n),el("span","ct",fmt(c)));
+  b.onclick=()=>{F={aimin:F.aimin,album:n};$("#q").value="";setView("lib");if(mqPhone.matches&&drawer){drawer=false;layout()}};L.append(b)})}
+async function afterAlbum(j){closeModal();toast(j.result,j.undo);if(j.album)F.album=j.album;await loadFacets();reset()}
+function askAddAlbum(ids){if(!ids.length)return;askField("Add "+plural(ids.length,"file")+" to an album?",[names(ids),"Type a new album's name, or pick one you have. An album can hold photos and videos from any date or event; they stay in their folders and keep their events and tags."],"Album name",F.album||"",
+ async()=>{const j=await api("/api/album/add",{ids,album:$("#mfield").value});closeModal();toast(j.result,j.undo);patchTiles(j.items);await loadFacets();if(navActive()==="al")reset()},"alnames")}
+$("#balbum").onclick=()=>askAddAlbum(selIds());
+$("#bunalbum").onclick=async()=>{const ids=selIds(),al=F.album;if(!ids.length||!al)return;try{const j=await api("/api/album/remove",{ids,album:al});toast(j.result,j.undo);sel.clear();paintSel();await loadFacets();reset()}catch(e){refused("",e)}};
+$("#alren").onclick=()=>{const old=F.album;askField("Rename the album "+old+"?",["Every photo and video in "+old+" moves to the new name. The files and your other tags stay as they are.","To join an album that already exists, use Merge."],"New name",old,
+ async()=>afterAlbum(await api("/api/album/rename",{from:old,to:$("#mfield").value})),null)};
+$("#almerge").onclick=()=>{const src=F.album;askField("Merge "+src+" into another album?",["Every photo and video in "+src+" moves to the album you name, and "+src+" is gone afterwards. The files and your other tags don't change."],"Merge into (an album that exists)","",
+ async()=>afterAlbum(await api("/api/album/merge",{from:[src],into:$("#mfield").value})),"alnames")};
+$("#alshare").onclick=()=>{const al=F.album,x=((facets&&facets.facets.album)||[]).find(([n])=>n===al),n=x?x[1]:0;
+ confirmBox("Share the album "+al+"?",["Makes copies of its "+plural(n,"file")+" without location (GPS) or other hidden info, in a new folder under "+((facets&&facets.share_out)||"the share-safe folder")+", then opens that folder so you can drag them into a chat or an email. Your originals are not changed."],false,
+  async()=>{let j;try{j=await api("/api/album/share",{album:al})}catch(e){if(e.busy&&await attachJob())return;throw e}jobDest=j.dest;startJob("share",j.ids);job.sid=j.job;job.auto=true},"Share")};
 // ---------------------------------------------------------------- My places (Place|<name>, places.json on this computer)
 // a place by its id (/api/facets places: id, name, n); the page never gets a place's or an item's coordinates
 function plName(id){const p=((facets&&facets.places)||[]).find(x=>x.id===id);return p?p.name:"a removed place"}
@@ -4394,7 +4673,7 @@ function whoName(t){t=t||"";return t.slice(t.indexOf("|")+1)}
 function showWho(t){F={aimin:F.aimin,who:t};$("#q").value="";if(vi>=0)closeViewer();setView("lib");if(mqPhone.matches&&drawer){drawer=false;layout()}}
 // each name: its button (the grid of that name) and a pencil beside it (the name menu: Rename…, Merge into…, Remove name…)
 function renderRec(){const R=facets&&facets.rec,L=$("#reclist");L.replaceChildren();$("#recsec").hidden=!R;if(!R)return;let un=0,sg=0;
- R.kinds.forEach(k=>{un+=k.unnamed;sg+=k.suggestions;k.names.forEach(([n,c])=>{const t=k.prefix+n,row=el("div","nvrow"),b=el("button","nv");b.type="button";b.dataset.who=t;b.title=RW[k.kind].title+": "+n;
+ R.kinds.forEach(k=>{un+=k.unnamed;sg+=k.suggestions;k.names.forEach(([n,c])=>{const t=k.prefix+n,row=el("div","nvrow"),b=el("button","nv");b.type="button";b.dataset.who=t;b.title=RW[k.kind].title+": "+n+(recAlias(k,n).length?" (also written "+recAlias(k,n).join(", ")+")":"");
   b.insertAdjacentHTML("beforeend",k.kind==="pet"?'<svg class="ic"><use href="#i-paw"/></svg>':'<svg class="ic"><use href="#i-face"/></svg>');b.append(el("span","lbl",n),el("span","ct",fmt(c)));b.onclick=()=>{hintSeen();showWho(t)};
   const p=el("button","nvpen");p.type="button";p.dataset.whomenu=t;p.setAttribute("aria-label",RW.menu+": "+n);p.title=RW.menu;p.setAttribute("aria-haspopup","dialog");
   p.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-pen"/></svg>');p.onclick=()=>{hintSeen();nameMenu(recEntry(k.kind,n))};row.append(b,p);L.append(row)})});
@@ -4402,11 +4681,18 @@ function renderRec(){const R=facets&&facets.rec,L=$("#reclist");L.replaceChildre
  $("#rechint").hidden=LS.get("rechint","0")==="1"||!R.kinds.some(k=>k.names.length)}
 function hintSeen(){LS.set("rechint","1");$("#rechint").hidden=true}
 $("#rechintx").onclick=hintSeen;
-// a name as /api/facets lists it: {kind, name, tag, items (files tagged), clusters, sugg (waiting), run}, or null
-function recEntry(kind,name){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===kind),x=k&&k.names.find(v=>v[0]===name);
- return x?{kind,name,tag:k.prefix+name,items:x[1],clusters:x[2],sugg:x[3],run:k.run}:null}
+// a name as /api/facets lists it: {kind, name, tag, items (files tagged), clusters, sugg (waiting), run, alias}, or null.
+// One entry holds every spelling of a name ("Rex" and "rex", k.alias); asked for another spelling, its clusters and
+// suggestions are that spelling's own (k.spell), its files every spelling's together (allItems: the words say so), and
+// alias is empty, so the name actions act on that spelling
+function recAlias(k,n){return (k&&k.alias&&Object.hasOwn(k.alias,n)&&k.alias[n])||[]}
+function recEntry(kind,name){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===kind),x=k&&k.names.find(v=>v[0]===name||recAlias(k,v[0]).includes(name));
+ if(!x)return null;const own=x[0]===name,sp=!own&&k.spell&&Object.hasOwn(k.spell,name)?k.spell[name]:null;
+ return {kind,name,tag:k.prefix+name,items:x[1],clusters:sp?sp[0]:x[2],sugg:sp?sp[1]:x[3],run:k.run,alias:own?recAlias(k,name):[],allItems:!own}}
+// a name's files, as its dialogs and bars say them: another spelling's are every spelling's together
+function fileWords(e){return plural(e.items,"file")+(e.allItems?" (all spellings of the name together)":"")}
 function whoEntry(t){const R=facets&&facets.rec,k=R&&t&&R.kinds.find(x=>t.startsWith(x.prefix));return k?recEntry(k.kind,t.slice(k.prefix.length)):null}
-function nameSummary(e){return [RW[e.kind].one,plural(e.items,"file"),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · ")}
+function nameSummary(e){return [RW[e.kind].one,fileWords(e),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · ")}
 // the name-level actions (every cluster with the name; POST /api/rec/rename-name, merge-name, remove-name, not-here)
 async function namePost(act,e,body){try{return await api("/api/rec/"+act,Object.assign({kind:e.kind,run:e.run,name:e.name},body))}
  catch(x){if(x.status===409&&!x.busy)loadFacets().catch(()=>{});throw x}}  // after a re-cluster: the next try uses the new run
@@ -4419,24 +4705,25 @@ async function afterName(j,e,removed){closeModal();toast(j.result,j.undo);if(F.w
  await loadFacets().catch(()=>{});await afterRec();focusAfter(j.who||null)}
 function nameMenu(e,item){if(!e){errorToast(RW.notMine);return}const m=el("div","wmenu"),mk=(t,f)=>{const b=el("button","btn",t);b.type="button";b.onclick=f;m.append(b);return b};
  mk("Rename…",()=>askRenameName(e));if(otherNames(e).length)mk("Merge into…",()=>askMergeName(e));
+ (e.alias||[]).forEach(a=>mk("Merge "+a+" into "+e.name+"…",()=>askMergeName(recEntry(e.kind,a),e.name)));
  if(item)mk("Not this one",()=>askNotHere(e,item));
  if(e.sugg)mk("Review suggestions ("+fmt(e.sugg)+")",()=>reviewSugg(e));
  if(!(view==="lib"&&F.who===e.tag&&vi<0))mk("Show its photos",()=>{closeModal();showWho(e.tag)});
  mk("Remove name…",()=>askRemoveName(e));
  confirmBox(e.name,[nameSummary(e),m],false,null);$("#mgo").hidden=true;$("#mno").textContent="Close";m.querySelector("button").focus()}
 function askRenameName(e){const w=RW[e.kind];
- askField("Rename "+e.name+"?",["Every "+w.noun+" named "+e.name+" gets the new name: "+plural(e.clusters,"cluster")+" in "+plural(e.items,"file")+(e.sugg?", and the "+plural(e.sugg,"suggestion")+" waiting":"")+". The tags in their sidecars change with it; your own tags stay.",
+ askField("Rename "+e.name+"?",["Every "+w.noun+" named "+e.name+" gets the new name: "+plural(e.clusters,"cluster")+" in "+fileWords(e)+(e.sugg?", and the "+plural(e.sugg,"suggestion")+" waiting":"")+". The tags in their sidecars change with it; your own tags stay.",
   "A name that looks like another one you gave (the same but for case or spacing) is refused: Merge into… makes two names one. Undo is in the message afterwards."],"New name",e.name,
   async()=>{const v=$("#mfield").value,why=recProblem(v);if(why)throw new Error(why);await afterName(await namePost("rename-name",e,{to:v.trim()}),e)},null);$("#mgo").textContent="Rename"}
-function otherNames(e){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===e.kind);return k?k.names.map(x=>x[0]).filter(n=>n!==e.name):[]}
+function otherNames(e){const R=facets&&facets.rec,k=R&&R.kinds.find(x=>x.kind===e.kind);return k?k.names.flatMap(x=>[x[0],...recAlias(k,x[0])]).filter(n=>n!==e.name):[]}
 // into: the name picked to start with (a heading's "Merge rex into Rex")
 function askMergeName(e,into){const w=RW[e.kind],others=otherNames(e);
  if(!others.length){closeModal();errorToast("There is no other "+w.one.toLowerCase()+" named yet to merge "+e.name+" into.");return}
  const sl=el("select");sl.id="mergeto";others.forEach(n=>{const o=el("option",null,n);o.value=n;sl.append(o)});if(into&&others.includes(into))sl.value=into;const lab=el("label",null,"Merge into ");lab.htmlFor="mergeto";const p=el("p","plrad");p.append(lab,sl);
- confirmBox("Merge "+e.name+" into another name?",["Every "+w.noun+" named "+e.name+" is named the one you pick, and "+e.name+" is gone afterwards: one "+w.one.toLowerCase()+", one tag. Your own tags stay.",p,"Undo is in the message afterwards."],false,
+ confirmBox("Merge "+e.name+" into another name?",["Every "+w.noun+" named "+e.name+" ("+plural(e.clusters,"cluster")+") is named the one you pick, and "+e.name+" is gone afterwards: one "+w.one.toLowerCase()+", one tag. Your own tags stay.",p,"Undo is in the message afterwards."],false,
   async()=>{await afterName(await namePost("merge-name",e,{into:sl.value}),e)},"Merge");sl.focus()}
 function askRemoveName(e){const w=RW[e.kind];
- confirmBox("Remove the name "+e.name+"?",["Every "+w.noun+" named "+e.name+" loses the name ("+plural(e.clusters,"cluster")+"), and the tags written for it come out of the sidecars of "+plural(e.items,"file")+". Your own tags stay.","Its clusters go back to To name. Undo is in the message afterwards."],false,
+ confirmBox("Remove the name "+e.name+"?",["Every "+w.noun+" named "+e.name+" loses the name ("+plural(e.clusters,"cluster")+"), and the tags written for it come out of the sidecars of "+fileWords(e)+". Your own tags stay.","Its clusters go back to To name. Undo is in the message afterwards."],false,
   async()=>{await afterName(await namePost("remove-name",e,{}),e,true)},"Remove name")}
 function askNotHere(e,item){const w=RW[e.kind];
  confirmBox("Not "+e.name+" in "+item.name+"?",["The "+w.noun+" named "+e.name+" in this file is taken out of the name, and the tag comes off this file's sidecar. Other files keep it.","Undo is in the message afterwards."],false,
@@ -4445,7 +4732,7 @@ function reviewSugg(e){closeModal();if(vi>=0)closeViewer();RV={kind:e.kind,show:
 // the filtered view's bar (a name's grid, ?who=): the name, Person / Pet, its counts and the name's actions
 function paintWhoBar(){const t=F.who||"",e=whoEntry(t),pet=t.startsWith("Pets|");
  $("#whoname").textContent=(pet?RW.pet.one:RW.face.one)+": "+whoName(t);
- $("#whosub").textContent=e?[plural(e.items,"file"),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · "):RW.notMine;
+ $("#whosub").textContent=e?[fileWords(e),plural(e.clusters,"cluster")].concat(e.sugg?[plural(e.sugg,"suggestion")+" waiting"]:[]).join(" · "):RW.notMine;
  ["#whoren","#whorm"].forEach(q=>{$(q).hidden=!e});$("#whomerge").hidden=!e||!otherNames(e).length;$("#whosugg").hidden=!e||!e.sugg;if(e&&e.sugg)$("#whosugg").textContent="Review suggestions ("+fmt(e.sugg)+")"}
 $("#whoren").onclick=()=>{const e=whoEntry(F.who);if(e)askRenameName(e)};
 $("#whomerge").onclick=()=>{const e=whoEntry(F.who);if(e)askMergeName(e)};
@@ -4601,7 +4888,7 @@ async function renderNames(keep,after,single,aname){const P=$("#plugin"),g=++rge
 // ---------------------------------------------------------------- filter state
 function setF(k,v){if(v)F[k]=v;else delete F[k];simId=null;if(plugView()){setView("lib");return}syncUI();reset()}
 function clearAll(){F={aimin:F.aimin||"0.7"};$("#q").value="";simId=null;syncUI();reset()}
-function navActive(){if(view!=="lib")return view;const a=activeKeys();if(a.length===1&&!$("#q").value.trim()&&simId===null){if(F.event)return "ev";if(F.myplace)return "pl";if(F.who)return "who";if(F.added)return "recent";if(F.review==="favorite")return "fav";if(F.review==="child-in-shot")return "child";if(F.review==="untagged")return "untagged";if(F.dates)return "dates"}return "lib"}
+function navActive(){if(view!=="lib")return view;if(F.space)return "space";if(F.bbox)return "map";const a=activeKeys();if(a.length===1&&!$("#q").value.trim()&&simId===null){if(F.event)return "ev";if(F.album)return "al";if(F.myplace)return "pl";if(F.who)return "who";if(F.added)return "recent";if(F.review==="favorite")return "fav";if(F.review==="child-in-shot")return "child";if(F.review==="untagged")return "untagged";if(F.dates)return "dates";if(F.day)return "day"}return "lib"}
 function syncUI(){$$("button[data-k]").forEach(b=>b.setAttribute("aria-pressed",String((F[b.dataset.k]||"")===b.dataset.val)));
  $$(".fs").forEach(s=>{const k=SECKEY[s.dataset.s]||s.dataset.s;s.querySelector(".fs-v").textContent=F[k]?chipVal(k):""});
  const n=activeKeys().length;$("#clear").hidden=!n;$("#clear").textContent=`Clear filters (${n})`;$("#rbadge").hidden=!n;$("#rbadge").textContent=n;
@@ -4611,8 +4898,8 @@ function syncUI(){$$("button[data-k]").forEach(b=>b.setAttribute("aria-pressed",
  const C=$("#chips");C.replaceChildren();
  const chip=(text,fn)=>{const c=el("span","chip"),x=el("button","x","×");c.append(el("span",null,text));x.type="button";x.setAttribute("aria-label","Remove "+text);x.onclick=fn;c.append(x);C.append(c)};
  if(simId!==null)chip("Similar to "+simName,()=>{simId=null;syncUI();reset()});
- const q=$("#q").value.trim();if(q&&simId===null)chip("Search: "+q,()=>{$("#q").value="";syncUI();reset()});
- const na=navActive();activeKeys().forEach(k=>{if((k==="event"&&na==="ev")||(k==="myplace"&&na==="pl")||(k==="who"&&na==="who"))return;chip(NAMES[k]+": "+chipVal(k),()=>setF(k,""))});
+ const q=$("#q").value.trim();if(q&&simId===null)chip(($("#qtext").checked?"Text in photos: ":"Search: ")+q,()=>{$("#q").value="";syncUI();reset()});
+ const na=navActive();activeKeys().forEach(k=>{if((k==="event"&&na==="ev")||(k==="album"&&na==="al")||(k==="myplace"&&na==="pl")||(k==="who"&&na==="who"))return;chip(NAMES[k]+": "+chipVal(k),()=>setF(k,""))});
  if(C.children.length>1){const a=el("button","link","Clear all");a.type="button";a.onclick=clearAll;C.append(a)}
  C.hidden=!C.children.length||plugView();
  $$(".nv[data-v]").forEach(b=>{if(b.dataset.v===na)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
@@ -4621,7 +4908,9 @@ function syncUI(){$$("button[data-k]").forEach(b=>b.setAttribute("aria-pressed",
  $$(".nv[data-pl]").forEach(b=>{if(na==="pl"&&b.dataset.pl===F.myplace)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
  $("#evbar").hidden=na!=="ev";$("#whobar").hidden=na!=="who";if(na==="who")paintWhoBar();$("#junkbar").hidden=view!=="sug";const evl=na==="ev"?evLabel(F.event):"";
  if(na==="ev"){$("#evname").textContent="Event: "+evl;$("#evslug").textContent=F.event;$("#evslug").hidden=evl===F.event}
- $("#vtitle").textContent=na==="ev"?evl:na==="pl"?plName(F.myplace):na==="who"?whoName(F.who):TITLES[na]||"";$("#vtitle").title=na==="ev"&&evl!==F.event?"Event: "+F.event:""}
+ $$(".nv[data-al]").forEach(b=>{if(na==="al"&&b.dataset.al===F.album)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
+ $("#albar").hidden=na!=="al";if(na==="al")$("#alname").textContent="Album: "+F.album;
+ $("#vtitle").textContent=na==="ev"?evl:na==="al"?F.album:na==="pl"?plName(F.myplace):na==="who"?whoName(F.who):TITLES[na]||"";$("#vtitle").title=na==="ev"&&evl!==F.event?"Event: "+F.event:""}
 $("#clear").onclick=clearAll;
 // ---------------------------------------------------------------- listing
 // the view's note above the grid; Suggested junk always says what the view is and that nothing changes until Apply
@@ -4647,14 +4936,16 @@ function listState(kind,head,o){o=o||{};const d=el("div","state"+(kind==="error"
  if(o.act){const b=el("button","btn",o.act.label);b.type="button";b.onclick=o.act.fn;d.append(b)}$("#list").replaceChildren(d);return d}
 function loadingState(){const d=listState("loading"),p=el("p"),sp=el("span","spin");sp.setAttribute("aria-hidden","true");p.append(sp,"Loading your library…");d.append(p);
  $("#main").setAttribute("aria-busy","true")}
-const QUICK=["fav","recent","child","untagged","dates","ev","pl","who"];
+// views that are a filter on the grid: leaving one (another sidebar entry) clears it. Free up space's and the Map's lists
+// (space=, bbox=) are theirs even narrowed by a search or a filter
+const QUICK=["fav","recent","child","untagged","dates","day","ev","al","pl","who","space","map"];
 function emptyState(note){const q=$("#q").value.trim(),nf=activeKeys().length,na=navActive();
  if(simId!==null)return listState("none",note||"No photos look like this one.",{act:{label:"Back to the "+TITLES.lib.toLowerCase(),fn:()=>{simId=null;syncUI();reset()}}});
  if(facets&&facets.total===0)return listState("none","Your library is empty.",{lines:["To add photos and videos, run these in a terminal, with the folder they are in:"],
   cmd:"media-intake stage <folder> --kind folder --batch first\nmedia-intake plan first\nmedia-intake scan first\nmedia-intake apply first",
   after:["Then reload this page. Getting started (docs/getting-started.md) explains each step."]});
  if(view==="lib"&&na==="dates")return listState("none","No dates to check right now.",{lines:[facets&&facets.dates_checked?"The last check found nothing more to look at. To check the library again, run this in a terminal, then reload this page:":"To look for photos and videos with a wrong date, run this in a terminal, then reload this page:"],cmd:"media-intake check-dates",act:{label:"Show the whole "+TITLES.lib.toLowerCase(),fn:clearAll}});
- if(view==="lib"&&QUICK.includes(na))return listState("none","Nothing in "+(na==="ev"?evLabel(F.event):na==="pl"?plName(F.myplace):na==="who"?whoName(F.who):TITLES[na])+" right now.",{act:{label:"Show the whole "+TITLES.lib.toLowerCase(),fn:clearAll}});
+ if(view==="lib"&&QUICK.includes(na)&&!((na==="space"||na==="map")&&(q||nf>1)))return listState("none","Nothing in "+(na==="ev"?evLabel(F.event):na==="al"?F.album:na==="pl"?plName(F.myplace):na==="who"?whoName(F.who):TITLES[na])+" right now.",{act:{label:"Show the whole "+TITLES.lib.toLowerCase(),fn:clearAll}});
  if(q||nf)return listState("none","Nothing matches "+(q&&nf?"this search and these filters":q?"this search":"these filters")+".",
   {act:{label:q&&nf?"Clear search and filters":q?"Clear search":"Clear filters",fn:clearAll}});
  if(view==="sug")return listState("none","No "+WORDS.view.sug.toLowerCase()+" right now.",{lines:["When the tools flag a photo as possible junk, it shows up here for you to mark Keep or Trash."]});
@@ -4665,7 +4956,7 @@ function loadError(e){$("#main").removeAttribute("aria-busy");const why=e.messag
  $("#count").textContent="";
  listState("error","Couldn't load the library",{lines:[why+".","Try again. If it keeps failing, restart media-intake gallery in the terminal and open the new link it prints."],act:{label:"Try again",fn:retryLoad}})}
 let failed=false;  // the last page failed to load: no retry by itself (scrolling would loop), Try again does
-function reset(){gen++;items=[];total=0;done=false;failed=false;cur=-1;last=null;openB={};matchRows.clear();loadingState();sel.clear();paintSel();more()}
+function reset(){gen++;if(!gridFocus){roveId=null;roveN=0}items=[];total=0;done=false;failed=false;cur=-1;last=null;openB={};matchRows.clear();loadingState();sel.clear();paintSel();more()}
 async function more(){if(loading||done||failed||plugView())return;loading=true;const g=gen;let stale=false;
  try{const j=await api("/api/list?"+qs(Object.assign(filt(),{offset:items.length,limit:240})));
   if(g!==gen)stale=true;else{total=j.total;ranked=j.ranked;const start=items.length;items=items.concat(j.items);done=items.length>=total;
@@ -4682,10 +4973,10 @@ async function more(){if(loading||done||failed||plugView())return;loading=true;c
 let junkSeen=null;
 function paintCount(){const jk=view==="sug"?junkSeen:null;$("#count").textContent=jk&&jk.unfiltered!==total?fmt(jk.unfiltered)+" suggested, "+fmt(total)+" shown with your filters"
  :fmt(total)+(total===1?" item":" items")+(view==="sug"?" suggested":"")}
-function groupKey(it){if(F.dates&&it.dq&&view==="lib")return it.dq;return ranked?(view==="sug"?"Most likely junk first":"Best matches first"):it.mo}
+function groupKey(it){if(F.dates&&it.dq&&view==="lib")return it.dq;if(F.day&&!ranked&&view==="lib")return it.d.slice(0,4);return ranked?(view==="sug"?"Most likely junk first":F.space==="copies"?"Copies side by side, biggest saving first":F.space?"Largest first":"Best matches first"):it.mo}
 function render(start){const L=$("#list");let sec=L.lastElementChild,g=sec&&sec.querySelector(".grid"),gk=sec?sec.dataset.k:null;
  for(let n=start;n<items.length;n++){const it=items[n],k=groupKey(it);
-  if(k!==gk){sec=el("section");sec.dataset.k=k;sec.append(el("h2","month",ranked?k:monthName(k)));g=el("div","grid");sec.append(g);L.append(sec);gk=k}
+  if(k!==gk){sec=el("section");sec.dataset.k=k;sec.append(el("h2","month",ranked||k.length===4?k:monthName(k)));g=el("div","grid");sec.append(g);L.append(sec);gk=k}
   g.append(tile(it,n))}$("#helpb").hidden=helpGone||!items.some(i=>i.b!=null);if(allSel&&!allSel.all)allSel=null;paintSel();if(mq)mqFrame()}
 /* Bursts (bursts.py, server side): the listed shots of one burst follow one another, the cover (it.bc) first.
    A closed stack shows only its cover; a shot of a closed stack is never selected, shown or stepped to. */
@@ -4700,12 +4991,19 @@ function toggleStack(n){const it=items[n];if(!it||it.b==null)return;const b=it.b
  if(last!==null&&hiddenAt(last))last=null;if(cur>=0&&hiddenAt(cur))cur=c;
  const ct=c>=0?$("#t"+items[c].id):null;if(ct){ct.classList.toggle("stack",!openB[b]);const x=ct.querySelector(".x");if(x)x.textContent=stackLabel(items[c]);const bx=ct.querySelector(".bx");if(bx)paintBx(bx,items[c]);ct.focus({preventScroll:false})}
  if(dropped)toast(`Stack closed: ${dropped} hidden shot${dropped>1?"s":""} unselected (actions act on the cover only).`);paintSel()}
-function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.dataset.n=n;t.dataset.item=it.n;t.tabIndex=0;t.title=it.n+(it.dr?"\n"+it.dr:"");
- const im=el("img");im.loading="lazy";im.decoding="async";im.alt=it.n;im.src="/t/"+it.id;im.onerror=()=>{im.replaceWith(el("div","ph",(it.m==="video"?"video: ":"")+it.n))};t.append(im);
+function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.dataset.n=n;t.dataset.item=it.n;t.tabIndex=it.id===roveId?0:-1;t.title=it.n+(it.dr?"\n"+it.dr:"");
+ /* a tap at the tile's centre opens it on a phone: what is tested for that is the phone layout's 106 px minimum tile
+    (its corner targets leave the centre clear). This no-op listener on the photo (or its placeholder) is kept as a
+    hedge: it makes the photo a click target of its own, which may keep a browser's touch adjustment from moving a
+    centre tap onto the corner checkbox; that effect is not verified on a device. The click bubbles to the tile. */
+ const tapOwn=()=>{},im=el("img");im.loading="lazy";im.decoding="async";im.alt=it.n;im.src="/t/"+it.id;im.addEventListener("click",tapOwn);
+ im.onerror=()=>{const ph=el("div","ph",(it.m==="video"?"video: ":"")+it.n);ph.addEventListener("click",tapOwn);im.replaceWith(ph)};t.append(im);
  // the checkbox in a larger hit area (a tap beside the 22 px box still ticks it); none in Suggested junk, whose Keep / Trash marks are the only choice there
  if(!sug){const w=el("span","ckw"),cb=el("input","ck");cb.type="checkbox";cb.tabIndex=-1;cb.setAttribute("aria-label","select "+it.n);
   cb.onclick=ev=>{ev.stopPropagation();pick(n,ev.shiftKey)};w.onclick=ev=>{ev.stopPropagation();if(ev.target===w)pick(n,ev.shiftKey)};w.append(cb);t.append(w)}
  if(it.m==="video")t.append(el("span","play","▶"));
+ // a Live Photo (its MOV is never a tile of its own): the badge; Trash, Erase, Share and Keep take both halves
+ if(it.lp){t.dataset.live="1";const lv=el("span","live","Live");lv.title="Live Photo: a still and its short video, kept and deleted together";t.append(lv)}
  if(it.b!=null){t.dataset.burst=it.b;if(openB[it.b])t.classList.add("inb");
   let pos=1;for(let i=n-1;i>=0&&items[i].b===it.b;i--)pos++;
   const bd=el("span","badge");bd.append(el("span","vh",it.bc?"Burst: ":"Burst: shot "),it.bc?`${it.bn} shots`:`${pos} of ${it.bn}`);bd.dataset.count=it.bn;if(!it.bc)bd.dataset.pos=pos;t.append(bd);
@@ -4718,15 +5016,44 @@ function tile(it,n){const t=el("div","tile"),sug=view==="sug";t.id="t"+it.id;t.d
   sh.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-share"/></svg>');sh.onclick=ev=>{ev.stopPropagation();askShare([it.id])};t.append(sh)}
  // Suggested junk: Keep and Trash on the tile (a tap marks it, a second tap unmarks; nothing changes until Apply)
  if(sug){const d=el("div","dec");d.setAttribute("role","group");d.setAttribute("aria-label","Mark "+it.n);
-  [["keep","Keep"],["trash","Trash"]].forEach(([k,l])=>{const b=el("button","btn "+k,l);b.type="button";b.dataset.dec=k;b.setAttribute("aria-pressed","false");
+  [["keep","Keep"],["trash","Trash"]].forEach(([k,l])=>{const b=el("button","btn "+k,l);b.type="button";b.tabIndex=-1;b.dataset.dec=k;b.setAttribute("aria-pressed","false");
    b.onclick=ev=>{ev.stopPropagation();ev.shiftKey?markRange(n,k):mark(n,k)};d.append(b)});t.append(d);
   t.onpointerenter=()=>{hov=n};t.onpointerleave=()=>{if(hov===n)hov=-1}}
  // a click or tap opens the large view (Shift / Ctrl / Cmd+click selects, not in Suggested junk)
  t.onclick=ev=>{if(!sug&&(ev.shiftKey||ev.ctrlKey||ev.metaKey)){pick(n,ev.shiftKey);return}openViewer(n)};
- t.onfocus=()=>{if(view==="sug"&&cur!==n){cur=n;paintSel()}};
- // Enter opens, Space selects (on the focused tile, never while the large view is open: Space plays / pauses there)
+ t.onfocus=()=>{rove(t);if(view==="sug"&&cur!==n){cur=n;paintSel()}};
+ // Enter opens, Space selects (on the focused tile, never while the large view is open: Space plays / pauses there);
+ // the arrows, Home and End move focus to another tile (gridStep)
  t.onkeydown=ev=>{if(vi>=0||ev.target!==t)return;if(ev.key==="Enter"){ev.preventDefault();ev.stopPropagation();openViewer(n)}else if(ev.key===" "&&!sug){ev.preventDefault();ev.stopPropagation();pick(n,ev.shiftKey)}
-  else if((ev.key==="x"||ev.key==="X")&&it.b!=null&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey){ev.preventDefault();ev.stopPropagation();toggleStack(n)}};return t}
+  else if((ev.key==="x"||ev.key==="X")&&it.b!=null&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey){ev.preventDefault();ev.stopPropagation();toggleStack(n)}
+  else if(GRIDKEYS.includes(ev.key)&&!ev.ctrlKey&&!ev.metaKey&&!ev.altKey&&!ev.shiftKey){ev.preventDefault();ev.stopPropagation();const g=gridStep(t,ev.key);if(g)gridGo(g);else if(ev.key!=="ArrowLeft"&&ev.key!=="ArrowUp")more()}};return t}
+/* One keyboard model for the grid, in Library and Suggested junk alike: the grid is one Tab stop (a roving tabindex:
+   the tile last focused has tabindex 0, every other -1, their buttons -1 too); on a tile the arrows move focus,
+   Left / Right to the previous / next tile shown, Up / Down to the nearest one in the row above / below (over the
+   month headings), Home / End to the first / last loaded. The stop is kept by item through pages loading, a reload
+   of the grid and tiles leaving (Trash): a tile that left hands it to the one now in its place, and focus with it
+   when focus was on the grid. */
+const GRIDKEYS=["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"];let roveId=null,roveN=0,gridFocus=false;
+function gridTiles(){return $$("#list .tile").filter(t=>!t.hidden)}
+function roveTile(){const L=gridTiles();if(!L.length)return null;const t=roveId!==null&&$("#t"+roveId);
+ return t&&!t.hidden&&L.includes(t)?t:L.find(x=>+x.dataset.n>=roveN)||L[L.length-1]}
+function rove(t){if(!t)return;roveId=+t.id.slice(1);roveN=+t.dataset.n;$$("#list .tile[tabindex='0']").forEach(x=>{if(x!==t)x.tabIndex=-1});t.tabIndex=0}
+// after the grid changed: one stop again, and focus back on it when the focused tile left (never into a dialog)
+function fixRove(){const t=roveTile();if(!t)return;rove(t);const a=document.activeElement;if(gridFocus&&(!a||a===document.body)&&vi<0&&!topDialog())t.focus({preventScroll:true})}
+function gridStep(t,k){const L=gridTiles(),i=L.indexOf(t);if(i<0)return null;
+ if(k==="ArrowRight")return L[i+1]||null;if(k==="ArrowLeft")return L[i-1]||null;if(k==="Home")return L[0];if(k==="End")return L[L.length-1];
+ const d=k==="ArrowDown"?1:-1,r=t.getBoundingClientRect(),cx=r.left+r.width/2;let row=null,best=null,bd=Infinity;
+ for(let j=i+d;j>=0&&j<L.length;j+=d){const q=L[j].getBoundingClientRect();
+  if(d>0?q.top<r.bottom-1:q.bottom>r.top+1)continue;  // still on this tile's row
+  if(row===null)row=q.top;else if(Math.abs(q.top-row)>1)break;  // past the next row
+  const dx=Math.abs(q.left+q.width/2-cx);if(dx<bd){bd=dx;best=L[j]}}
+ return best}
+function gridGo(t){rove(t);t.focus({preventScroll:true});t.scrollIntoView({block:"nearest"});if(+t.dataset.n>=items.length-10)more()}
+document.addEventListener("focusin",ev=>{const t=ev.target.closest&&ev.target.closest("#list .tile");gridFocus=!!t;if(t)rove(t)});
+// focus leaving a tile for nowhere (a click on the page's background) is off the grid; a tile taken out while
+// focused (not connected any more) is not, so fixRove puts focus on the tile now in its place
+document.addEventListener("focusout",ev=>{const t=ev.target;if(ev.relatedTarget||!(t.closest&&t.closest("#list .tile")))return;
+ setTimeout(()=>{const a=document.activeElement;if(t.isConnected&&(!a||a===document.body))gridFocus=false},0)});
 function mark(n,k){const id=items[n].id;if(dec[id]===k)delete dec[id];else{dec[id]=k;lastBy[k]=id}cur=n;paintSel()}
 /* Marking many at once (Suggested junk; still nothing changes until Apply, which asks): a Shift-click on a tile's
    Keep or Trash (or Shift+K / Shift+T) marks every tile from the last one given that mark; a drag from a mark marks
@@ -4770,8 +5097,8 @@ function paintSel(){const sugOn=view==="sug";$$(".tile").forEach(t=>{const id=+t
   // a mark in words too (top left), not by the outline's colour alone
   t.querySelectorAll("[data-dec]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.dec===d)));
   let m=t.querySelector(".mark");if(d){if(!m){m=el("span");t.append(m)}m.className="mark "+d;m.textContent=d==="keep"?"Keep":"Trash"}else if(m)m.remove()});
- const selOn=sel.size>0&&!plugView()&&view!=="sug";$("#selgrp").hidden=!selOn;$("#bfixdate").hidden=navActive()!=="dates";$("#suggrp").hidden=!sugOn;$("#actionbar").hidden=!(selOn||sugOn);if(!selOn&&!$("#selmore").hidden)moreOpen(false);
- document.body.classList.toggle("selecting",sel.size>0);
+ const selOn=sel.size>0&&!plugView()&&view!=="sug";$("#selgrp").hidden=!selOn;$("#bfixdate").hidden=navActive()!=="dates";$("#bunalbum").hidden=navActive()!=="al";$("#suggrp").hidden=!sugOn;$("#actionbar").hidden=!(selOn||sugOn);if(!selOn&&!$("#selmore").hidden)moreOpen(false);
+ document.body.classList.toggle("selecting",sel.size>0);fixRove();
  if(!sel.size)allSel=null;$("#seln").textContent=allSel&&allSel.n===sel.size?allSel.text:fmt(sel.size)+" selected";$("#ball").hidden=!canSelectAll();
  // Select all N matching: offered once every tile shown is selected and more match than the pages loaded
  const bm=$("#bmatch"),offer=selOn&&!!allSel&&!allSel.all&&allSel.n===sel.size&&total>items.length;bm.hidden=!offer;if(offer)bm.textContent=`Select all ${fmt(total)} matching`;
@@ -4867,6 +5194,19 @@ function placeToast(){const b=$("#actionbar");let y=24;if(vi<0&&!b.hidden){const
  $("#toast").style.bottom=y+"px"}
 new ResizeObserver(placeToast).observe($("#actionbar"));addEventListener("resize",placeToast);
 addEventListener("scroll",()=>{if(isOn("#toast"))placeToast()},{passive:true});
+// Backup (the sidebar foot; /api/backup, backup_health.py): read when opened, from the laptop's backup records only
+async function loadBackup(){const b=$("#bkhb"),p=n=>(n||0).toLocaleString();b.textContent="Reading the backup records…";let j;
+ try{j=await api("/api/backup")}catch(e){b.textContent="Could not read the backup records.";return}
+ const cmd=(c,why)=>{const r=el("div");const k=el("code",null,c);const y=el("button","link","Copy");y.type="button";y.title="Copy the command";
+  y.onclick=()=>navigator.clipboard.writeText(c).then(()=>toast("Copied: "+c),()=>toast("Select the command and copy it"));r.append(el("div",null,why),k,y);return r};
+ b.replaceChildren();if(!j.drives.length)b.append(el("div",null,"No backup has run yet ("+p(j.library)+" library files)."),cmd(j.command,"Plug in a drive and run:"));
+ j.drives.forEach(d=>{const w=d.age_days<1?"today":d.age_days<2?"yesterday":d.age_days+" days ago";
+  b.append(el("div",null,(d.label||"Drive "+d.id)+": last backup "+w+" ("+d.ran.replace("T"," ").replace("Z"," UTC")+(d.ran_exact?"":", from the record's file time")+"). "
+   +(d.todo?p(d.todo)+" of "+p(j.library)+" library files not on it yet"+(d.changed?" ("+p(d.changed)+" changed since)":"")+".":"Every library file is on it.")),
+   cmd(d.command,d.todo?"To copy them, plug it in and run:":"To check it, plug it in and run:"))});
+ j.unreadable.forEach(u=>b.append(el("div",null,"Can't read the backup record "+u.record+" ("+u.why+"); the next backup to that drive starts it afresh.")));
+ $("#c-bkh").textContent=j.last?(j.last.todo?p(j.last.todo):""):"none"}
+$("#bkh").addEventListener("toggle",e=>{if(e.target.open)loadBackup()});
 function hideToast(now){const t=$("#toast");if(now!==true&&t.matches(":hover,:focus-within")){tt=setTimeout(hideToast,1500);return}
  t.classList.remove("on");undoTok=null;const b=$("#tundo");if(b)b.remove()}
 // act: {label, fn}, a button before Dismiss (e.g. "Show progress" when a Trash, Erase or Share is running)
@@ -4880,7 +5220,7 @@ async function refused(what,e){let act=null;if(e.busy){try{const j=await api("/a
    exactly that back, under the library lock, and refuses (nothing written) when those items changed again since.
    Trash, Erase and Share never offer it. */
 async function doUndo(){const tok=undoTok;if(!tok)return;undoTok=null;const b=$("#tundo");if(b)b.remove();
- try{const j=await api("/api/undo",{undo:tok});toast(j.result);loadFacets();if((j.kind==="event"||j.kind==="date")&&vi<0){patchTiles(j.items);reset()}else if(j.kind==="rec"){patchTiles(j.items);if(j.who&&F.who===j.who.from)F.who=j.who.to;afterRec()}else refreshAfter(j.ids,j.thumbs,j.items)}
+ try{const j=await api("/api/undo",{undo:tok});toast(j.result);loadFacets();if((j.kind==="event"||j.kind==="date"||j.kind==="album")&&vi<0){patchTiles(j.items);reset()}else if(j.kind==="rec"){patchTiles(j.items);if(j.who&&F.who===j.who.from)F.who=j.who.to;afterRec()}else refreshAfter(j.ids,j.thumbs,j.items)}
  catch(e){refused("Undo",e)}}
 async function doKeep(ids){try{const j=await api("/api/keep",{ids});toast(j.result,j.undo);refreshAfter(ids,false,j.items);loadFacets();return true}catch(e){refused("Keep",e);return false}}
 // Keep on the selection (the bar or K): once it went well the selection is cleared, focus on the first kept tile
@@ -4890,7 +5230,7 @@ async function keepSel(){const ids=selIds();if(!ids.length||!await doKeep(ids))r
    focus goes back to where it was. The large view is a dialog too (Tab stays in it, and its messages). */
 let modalReturn=null,keysReturn=null;
 const isOn=s=>$(s).classList.contains("on");
-function refocus(r){if(r&&r.isConnected&&r.focus&&r.getClientRects().length)r.focus({preventScroll:true})}
+function refocus(r){if(r&&!r.isConnected&&r.classList&&r.classList.contains("tile"))r=roveTile();if(r&&r.isConnected&&r.focus&&r.getClientRects().length)r.focus({preventScroll:true})}
 function openModal(){if(!isOn("#modal"))modalReturn=document.activeElement;$("#modal").classList.add("on");paintPill()}
 function closeModal(){if(!isOn("#modal"))return;$("#modal").classList.remove("on");paintPill();const r=modalReturn;modalReturn=null;refocus(r);
  const a=document.activeElement;if(a&&a.closest&&a.closest("#modal"))a.blur()}  // never left on a hidden field: the next key goes to the page
@@ -4926,12 +5266,15 @@ function warnings(ids){const byId=new Map(items.map(i=>[i.id,i])),its=ids.map(id
  const fv=its.filter(i=>i.fav).length;if(fv)w.push(one?"!This one is a favorite.":`!${fmt(fv)} of these ${fv===1?"is a favorite":"are favorites"}.`);return w}
 const these=n=>n===1?"this file":"these "+plural(n,"file");
 function trashText(n){return `Deletes ${these(n)} from this computer for good, with ${n===1?"its":"their"} tags and thumbnails. ${n===1?"It doesn't":"They don't"} go to the desktop Trash, and this can't be undone. If the same photo is imported again, it is skipped.`}
-function askTrash(ids){const n=ids.length;confirmBox(`Trash ${plural(n,"file")}?`,[thumbs(ids),names(ids),trashText(n)+" Use Erase for anything private.",...warnings(ids)],false,
+// a Live Photo counts once (its tile); the line says its short video goes too (the server adds it: App.with_live)
+function liveNote(ids){const byId=new Map(items.map(i=>[i.id,i])),k=ids.filter(id=>{const it=byId.get(id)||matchRows.get(id);return it&&it.lp}).length;
+ if(!k)return[];const p=el("p","livenote",ids.length===1?"It is a Live Photo: its short video goes with it.":`${k===ids.length?(k===2?"Both":"All "+k):k} of these ${k===1?"is a Live Photo":"are Live Photos"}: the short video of each goes with it.`);return[p]}
+function askTrash(ids){const n=ids.length;confirmBox(`Trash ${plural(n,"file")}?`,[thumbs(ids),names(ids),trashText(n)+" Use Erase for anything private.",...liveNote(ids),...warnings(ids)],false,
  ()=>runJob("/api/trash",{ids,confirm:true},ids),"Trash "+plural(n,"file"));$("#mgo").classList.add("gotrash")}
 // the backup drive is included only when the gallery was started with one (/api/facets "drive")
 function askErase(ids){const n=ids.length,dr=facets&&facets.drive;confirmBox(`Erase ${plural(n,"file")} everywhere?`,[thumbs(ids),names(ids),
   `For private files. Erases every copy of ${these(n)}: in your library and the rest of your home folder, with ${n===1?"its":"their"} thumbnails and recent-file entries`
-  +(dr?`, and on the backup drive (${dr}).`:". Not on a backup drive: the gallery was started without one.")+" This can't be undone.",...warnings(ids)],true,
+  +(dr?`, and on the backup drive (${dr}).`:". Not on a backup drive: the gallery was started without one.")+" This can't be undone.",...liveNote(ids),...warnings(ids)],true,
  ()=>runJob("/api/erase",{ids,confirm:$("#mtyped").value},ids),"Erase "+plural(n,"file"));$("#mgo").classList.add("goerase")}
 function askSetEvent(ids){if(!ids.length)return;askField("Set the event on "+plural(ids.length,"file")+"?",[names(ids),"Each one goes into this event and out of any other. The photos and your other tags don't change. Leave it empty to take them out of every event."],"Event name (lowercase letters, digits and dashes, like summer-2026)",F.event||"",
  async()=>{const ev=$("#mfield").value.trim(),j=await api("/api/event/set",{ids,event:ev});if(vi>=0){closeModal();toast(j.result,j.undo);loadFacets();openViewer(vi,{keep:true})}else afterEvent(j)})}
@@ -4953,7 +5296,7 @@ $("#bfixdate").onclick=()=>askFixDate(selIds());
    When the job this click started ends cleanly, the server opens that folder in the file manager (POST
    /api/share/open names the job, never a path), so the copies can be dragged into a chat or an email; the dialog and
    the message offer Open folder again, also on a page that re-attached (no automatic open there: not its click). */
-function askShare(ids){if(!ids.length)return;confirmBox("Share "+plural(ids.length,"file")+"?",[thumbs(ids),names(ids),"Makes copies without location (GPS) or other hidden info, in a new folder under "+((facets&&facets.share_out)||"the share-safe folder")+", then opens that folder so you can drag them into a chat or an email. Your originals are not changed."],false,
+function askShare(ids){if(!ids.length)return;confirmBox("Share "+plural(ids.length,"file")+"?",[thumbs(ids),names(ids),"Makes copies without location (GPS) or other hidden info, in a new folder under "+((facets&&facets.share_out)||"the share-safe folder")+", then opens that folder so you can drag them into a chat or an email. Your originals are not changed.",...liveNote(ids)],false,
  ()=>runShare(ids))}
 async function runShare(ids){let j;try{j=await api("/api/share",{ids})}catch(e){if(e.busy&&await attachJob())return;throw e}
  jobDest=j.dest;startJob("share",ids);job.sid=j.job;job.auto=true}
@@ -5051,7 +5394,7 @@ async function attachJob(){if(job&&job.state==="running"){showJob();return true}
  job={kind:jobKind(j),ids:j.ids||[],log:"",state:"running",head:"",status:""};job.head=jobWord(job.kind)+" running";showJob();poll(0);return true}
 /* Your tags: the same refusals as the server (gallery.py tag(): TAG_RE, TOOL_PREFIXES), checked first so the field
    says why at once; the server checks again. Suggestions: every tag of yours in the library (#mytags). */
-const TOOL_NS=["project|","source|","event|","place|","label|","review|","ai|","used|","owner|","people|","pets|"];
+const TOOL_NS=["project|","source|","event|","place|","label|","review|","ai|","used|","owner|","people|","pets|","album|"];
 function tagProblem(t){if(!t||[...t].length>64||/[\x00-\x1f\x7f]/.test(t)||t.startsWith("-")||t.includes("@@sep@@"))return "a tag is 1-64 characters on one line";
  if(TOOL_NS.some(p=>t.toLowerCase().startsWith(p)))return WORDS.tools+" tags belong to the tools; pick another name";return ""}
 function tagAsk(op){const ids=vi>=0&&!sel.size?[items[vi].id]:selIds();if(!ids.length)return;const n=plural(ids.length,"file");
@@ -5111,6 +5454,18 @@ function converting(v){if(v.readyState>=3||curVideo()!==v)return;dropConv();cons
 function startVideo(v){const ok=()=>{const u=$("#unmute");if(u)u.remove()};
  v.play().then(ok).catch(()=>{if(curVideo()!==v)return;v.muted=true;v.play().then(()=>{if(curVideo()!==v||$("#unmute"))return;const u=el("button",null,"Unmute");u.id="unmute";u.type="button";
   u.onclick=()=>{v.muted=false;u.remove()};$("#stage").append(u)}).catch(()=>{})})}
+/* Live Photos in the large view: the still shows; Play Live (#vlive), the Space key, or pressing and holding the
+   still plays its MOV (d.live) over it, muted, once; it ends, a second press or letting go stops it. */
+function stopLive(){const v=$("#media>video.livev"),b=$("#vlive");if(v){v.pause();v.removeAttribute("src");v.load();v.remove()}if(b)b.setAttribute("aria-pressed","false")}
+function playLive(d){const im=$("#media>img"),b=$("#vlive");if(!b||$("#media>video.livev"))return;
+ const v=el("video","livev");v.muted=true;v.playsInline=true;v.preload="auto";v.dataset.id=d.live.id;v.dataset.rot=d.rot;v.setAttribute("aria-label","Live Photo video of "+d.name);
+ if(im)v.style.cssText=im.style.cssText;v.src=d.live.src;v.onended=stopLive;v.onerror=()=>{stopLive();errorToast("This browser can't play this Live Photo's video.")};
+ $("#media").append(v);b.setAttribute("aria-pressed","true");v.play().catch(()=>{})}
+function liveCtl(d){const M=$("#media"),b=el("button",null,"Play Live");b.id="vlive";b.type="button";b.dataset.live=d.live.id;b.setAttribute("aria-pressed","false");
+ b.title="Play the short video of this Live Photo (Space; or press and hold the photo)";b.onclick=ev=>{ev.stopPropagation();$("#media>video.livev")?stopLive():playLive(d)};M.append(b);
+ const im=M.querySelector(":scope>img");if(!im)return;let hold=null,x0=0,y0=0,held=false;const end=()=>{clearTimeout(hold);hold=null;if(held){held=false;stopLive()}};
+ im.oncontextmenu=ev=>ev.preventDefault();im.addEventListener("pointerdown",ev=>{x0=ev.clientX;y0=ev.clientY;clearTimeout(hold);hold=setTimeout(()=>{hold=null;held=true;playLive(d)},350)});
+ im.addEventListener("pointermove",ev=>{if(hold&&Math.hypot(ev.clientX-x0,ev.clientY-y0)>10){clearTimeout(hold);hold=null}});["pointerup","pointercancel","pointerleave"].forEach(e=>im.addEventListener(e,end))}
 async function openViewer(n,opt){opt=opt||{};if(n<0||n>=items.length)return;if(vi<0)lastFocus=document.activeElement;
  const v0=curVideo(),tKeep=opt.keep&&v0&&v0.dataset.id==items[n].id?v0.currentTime:null;stopVideo();vi=n;cur=n;paintPos();
  const pend=api("/api/item/"+items[n].id);$("#viewer").classList.add("on");document.body.classList.add("noscroll");
@@ -5131,6 +5486,7 @@ async function openViewer(n,opt){opt=opt||{};if(n<0||n>=items.length)return;if(v
  else if(d.kind==="video")cantPlay(d,"No browser preview for this format.");
  else if(d.src){const im=el("img");im.alt=d.name;im.dataset.rot=d.rot;im.src=d.src;im.onerror=()=>cantPlay(d,d.heic?"This is a small preview: HEIC photos need setup.sh's venv (pillow-heif) to show full size.":"This is a small preview: this browser can't show the full picture.",d.heic?"No preview: HEIC photos need setup.sh's venv (pillow-heif).":"This browser can't show this picture.");M.replaceChildren(im);fitMedia()}
  else cantPlay(d,"No browser preview for this format.");
+ if(d.live&&d.live.src)liveCtl(d);
  $("#vprev").disabled=n<=0;$("#vnext").disabled=n>=items.length-1&&done;
  const s=$("#info");s.replaceChildren();
  const head=el("div","ihead"),x=el("button","icon");x.id="vclose";x.type="button";x.setAttribute("aria-label","Close (Esc)");x.title="Close (Esc)";x.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-x"/></svg>');x.onclick=closeViewer;
@@ -5221,7 +5577,7 @@ document.addEventListener("keydown",ev=>{const tg=ev.target,modal=isOn("#modal")
  if(k==="?"){ev.preventDefault();openKeys();return}
  if(vi>=0){const id=items[vi].id;
   if(k==="Escape")closeViewer();else if(k==="ArrowRight")openViewer(stepVis(vi,1));else if(k==="ArrowLeft")openViewer(stepVis(vi,-1));
-  else if(k===" "){if(tg.tagName==="VIDEO"||tg.tagName==="BUTTON")return;const v=curVideo();if(!v)return;v.paused?v.play().catch(()=>{}):v.pause()}
+  else if(k===" "){if(tg.tagName==="VIDEO"||tg.tagName==="BUTTON")return;const v=curVideo();if(!v){const lb=$("#vlive");if(lb){ev.preventDefault();lb.click()}return}v.paused?v.play().catch(()=>{}):v.pause()}
   else if((k==="k"||k==="K"||k==="t"||k==="T")&&view==="sug")viewMark(k.toLowerCase()==="k"?"keep":"trash");
   else if(k==="k"||k==="K")viewKeep();else if(k==="t"||k==="T")askTrash([id]);else if(k==="e"||k==="E")askErase([id]);
   else if(k==="f"||k==="F")favToggle([id]);
@@ -5229,30 +5585,75 @@ document.addEventListener("keydown",ev=>{const tg=ev.target,modal=isOn("#modal")
  if(k==="/"){ev.preventDefault();expandSidebar();$("#q").focus();return}
  // Z on a crop (or its zoom button) in the naming view: the zoom
  if((k==="z"||k==="Z")&&view==="names"&&!ev.shiftKey){const c=tg.closest&&tg.closest(".rcropw");if(c){ev.preventDefault();openZoom(c.querySelector(".rcrop"));return}}
- if(view==="sug"){if((k==="Enter"||k===" ")&&tg.tagName==="BUTTON")return;if(k==="ArrowRight"||k==="ArrowDown"||k==="j"){cur=Math.min(items.length-1,cur+1)}else if(k==="ArrowLeft"||k==="ArrowUp"){cur=Math.max(0,cur-1)}
+ if(view==="sug"){if((k==="Enter"||k===" ")&&tg.tagName==="BUTTON")return;if(k==="ArrowRight"||k==="ArrowDown"||k==="ArrowLeft"||k==="ArrowUp"||k==="j"){
+   // focus off the grid (a tile's own arrows are gridStep's): from the outlined tile, or the first
+   const f=cur>=0&&$("#t"+items[cur].id),g=f?gridStep(f,k==="j"?"ArrowRight":k):null;if(!f){if(!items.length)return;cur=0}else if(g)cur=+g.dataset.n}
   else if(k==="k"||k==="K"||k==="t"||k==="T"){const m=k.toLowerCase()==="k"?"keep":"trash";
    // no outline yet: the tile under the pointer, else outline the first and say how to go on
    if(cur<0&&hov>=0)cur=hov;else if(cur<0){if(!items.length)return;cur=0;ev.preventDefault();paintSel();toast("The first tile is outlined: K or T marks it, the arrows move the outline.");$("#t"+items[0].id).scrollIntoView({block:"nearest"});return}
    if(ev.shiftKey)markRange(cur,m);else{dec[items[cur].id]=m;lastBy[m]=items[cur].id}cur=Math.min(items.length-1,cur+1)}
-  else if(k==="Enter"&&cur>=0){openViewer(cur)}else return;ev.preventDefault();paintSel();const t=$("#t"+(items[cur]||{}).id);if(t)t.scrollIntoView({block:"nearest"});if(cur>=items.length-10)more();return}
+  else if(k==="Enter"&&cur>=0){openViewer(cur)}else return;ev.preventDefault();paintSel();const t=$("#t"+(items[cur]||{}).id);
+  // the outline is the grid's focus: it moves there unless focus is in another part of the page (the sidebar, the bar)
+  if(t&&vi<0){rove(t);const a=document.activeElement;if(!a||a===document.body||a.closest("#list .tile"))t.focus({preventScroll:true});t.scrollIntoView({block:"nearest"})}if(cur>=items.length-10)more();return}
  if(k==="Escape"&&drawer){drawer=false;layout();return}
  // F: the selection, or with none the focused tile
  if(k==="f"||k==="F"){const t=sel.size?null:tg.closest&&tg.closest(".tile");const ids=sel.size?selIds():t&&!t.hidden?[+t.id.slice(1)]:[];if(!ids.length)return;ev.preventDefault();favToggle(ids);return}
  if(!sel.size)return;if(k==="k"||k==="K")keepSel();else if(k==="t"||k==="T")askTrash(selIds());else if(k==="e"||k==="E")askErase(selIds());else if(k==="Escape"){sel.clear();paintSel()}else return;ev.preventDefault()});
+// ---------------------------------------------------------------- Free up space (GET /api/space)
+/* The `space` report's sections, read-only. Each list opens in the grid (the space filter: a chip you can clear) or
+   in Suggested junk, where Keep, Trash and Erase ask as everywhere; review folders and the cache are terminal steps. */
+let sgen=0;
+function spaceOpen(sec){F={aimin:F.aimin,space:sec};$("#q").value="";setView("lib")}
+async function renderSpace(P){const g=++sgen;P.append(el("p","empty","Measuring what takes room…"));let j;
+ try{j=await api("/api/space")}catch(e){if(g===sgen&&view==="space")P.replaceChildren(el("p","warn","Free up space didn't load: "+e.message));return}
+ if(g!==sgen||view!=="space")return;const W=WORDS.space,box=el("div");box.id="space";P.replaceChildren(box);
+ box.append(el("h2",null,WORDS.view.space),el("p",null,"What takes room in your library ("+plural(j.library.files,"file")+", "+j.library.size+") and how much each clean-up would free. This page changes nothing: open a list, then Keep, Trash or Erase there as usual. Lists can overlap (a junk photo may also be a copy), so their sizes are not added up."));
+ const sec=(id,title,line,label,fn,cmds)=>{const s=el("section","spsec");s.dataset.sec=id;s.append(el("h3",null,title),el("p",null,line));
+  if(cmds&&cmds.length){const u=el("ul");cmds.forEach(c=>{const li=el("li");li.append(el("code",null,c[0]));if(c[1])li.append(" ("+c[1]+")");u.append(li)});s.append(u)}
+  if(fn){const b=el("button","btn",label);b.type="button";b.onclick=fn;s.append(b)}box.append(s)};
+ const v=j.videos,c=j.copies,n=j.near,k=j.junk,r=j.review,ca=j.cache,px=ca.proxies.files;
+ sec("videos",W.videos,plural(v.files,"video")+", "+v.size+" together.","Show them, largest first",v.files?()=>spaceOpen("videos"):null);
+ sec("copies",W.copies,plural(c.sets,"set")+", "+fmt(c.extra)+" extra; keeping one of each frees "+c.size+".","Show the copies side by side",c.sets?()=>spaceOpen("copies"):null);
+ sec("near",W.near,plural(n.files,"file")+" apply set aside as a near-duplicate and you kept since: "+n.size+".","Show them",n.files?()=>spaceOpen("near"):null);
+ sec("junk",WORDS.view.sug,plural(k.files,"file")+" at the default Junk score: "+k.size+".","Open "+WORDS.view.sug,k.files?()=>{J={why:"",min:JLINE};setView("sug")}:null);
+ sec("review","Review folders",plural(r.files,"file")+" (near-duplicates and junk) set aside, "+r.size+". They are not in the library; each batch's folder is freed in a terminal:",null,null,r.list.map(b=>["media-intake purge-review "+b.batch+" --yes",b.size]));
+ sec("cache","Gallery cache",plural(ca.thumbnails.files,"thumbnail")+" and "+fmt(px)+" video "+(px===1?"proxy":"proxies")+", "+ca.size+". prune-cache would free "+ca.prune_size+" ("+plural(ca.prune.files,"file")+" nothing shows any more):",null,null,[["media-intake prune-cache",""]])}
+// ---------------------------------------------------------------- Map (GET /api/map, map_view.py)
+/* Where your photos were taken, on a plain SVG: a graticule, dots sized by count, your places as labels. No map tiles
+   and nothing fetched (the CSP allows only this server). A dot opens its items in the grid (the bbox filter, a chip). */
+let mgen=0;
+function mapOpen(box){F={aimin:F.aimin,bbox:box};$("#q").value="";setView("lib")}
+async function renderMap(P){const g=++mgen;P.append(el("p","empty","Drawing the map…"));let j;
+ try{j=await api("/api/map")}catch(e){if(g===mgen&&view==="map")P.replaceChildren(el("p","warn","The map didn't load: "+e.message));return}
+ if(g!==mgen||view!=="map")return;const box=el("div");box.id="map";P.replaceChildren(box);
+ box.append(el("h2",null,WORDS.view.map),el("p",null,plural(j.n,"item")+" with a location"+(j.without?"; "+fmt(j.without)+" without one aren't shown":"")+". Drawn from your files' own GPS on this computer: no map tiles, nothing is fetched. Click a dot to see its items."));
+ if(!j.n){box.append(el("p","empty","No photo or video in the library has a location."));return}
+ const NS=document.querySelector("svg").namespaceURI,s=document.createElementNS(NS,"svg");s.setAttribute("viewBox","0 0 "+j.width+" "+j.height);s.setAttribute("role","group");s.setAttribute("aria-label","Map of where your photos and videos were taken");
+ const mk=(t,a,p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);(p||s).append(e);return e},txt=(e,t)=>{e.textContent=t;return e};
+ mk("rect",{class:"mbg",x:0,y:0,width:j.width,height:j.height});
+ j.grid.forEach(l=>{mk("line",{class:"mgl",x1:l.x1,y1:l.y1,x2:l.x2,y2:l.y2});txt(mk("text",{class:"mgt",x:l.tx,y:l.ty}),l.label)});
+ j.places.forEach(p=>{const a=mk("g",{class:"mpl"});mk("path",{d:"M"+p.x+" "+p.y+"l-6 -14h12z"},a);txt(mk("text",{x:p.x+8,y:p.y-8},a),p.name)});
+ j.clusters.forEach(c=>{const a=mk("g",{class:"mcl",tabindex:"0",role:"button","aria-label":"Show the "+plural(c.n,"item")+" here"});txt(mk("title",{},a),plural(c.n,"item"));mk("circle",{cx:c.x,cy:c.y,r:c.r},a);
+  if(c.n>1)txt(mk("text",{x:c.x,y:c.y,dy:"0.35em"},a),c.n>999?Math.round(c.n/1000)+"k":String(c.n));
+  a.onclick=()=>mapOpen(c.box);a.onkeydown=ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();mapOpen(c.box)}}});
+ box.append(s)}
 // ---------------------------------------------------------------- views (plugin tabs go in the sidebar, after the built-in ones)
 VIEWS.forEach(v=>{const b=el("button","nv");b.type="button";b.dataset.v="p-"+v.id;b.title=v.title;b.insertAdjacentHTML("beforeend",'<svg class="ic"><use href="#i-plug"/></svg>');const rl=el("span","rl",v.title);rl.setAttribute("aria-hidden","true");b.append(el("span","lbl",v.title),rl);$("#ptabs").append(b)});
 function setView(v){view=v;simId=null;sugFocus=v==="sug";document.body.dataset.view=v;const plug=plugView();
  $("#list").hidden=plug;$("#sentinel").hidden=plug;$("#plugin").hidden=!plug;$("#filters").hidden=plug;$(".sb-search").hidden=plug;$("#tsizew").hidden=plug;$("#csizew").hidden=v!=="names";closeZoom();
  if(plug){sel.clear();paintSel();$("#count").textContent="";setNote("");$("#helpb").hidden=true;syncUI();const id=v.slice(2),P=$("#plugin"),pv=window.mediaIntakeViews[id];P.replaceChildren();
   if(v==="names"){RV.show=RV.show||"todo";renderNames();return}
+  if(v==="space"){renderSpace(P);return}
+  if(v==="map"){renderMap(P);return}
   if(!pv||typeof pv.render!=="function"){P.append(el("p","warn","Plugin view "+id+" has no render()"));return}
   pv.render(P,{el,api:(p,b)=>api("/plugin/"+id+"/"+p,b),media:p=>"/plugin/"+id+"/media/"+p})}
  else{syncUI();reset()}}
 $$(".nv[data-v]").forEach(b=>b.onclick=()=>{const v=b.dataset.v;
- if(v==="lib"){if(QUICK.includes(navActive()))F={aimin:F.aimin};setView("lib")}
- else if(v==="sug"||v.startsWith("p-")||v==="names"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};setView(v)}
- else{F={aimin:F.aimin};if(v==="recent")F.added=String((facets&&facets.recent_days)||30);if(v==="child")F.review="child-in-shot";if(v==="untagged")F.review="untagged";if(v==="fav")F.review="favorite";if(v==="dates")F.dates="all";$("#q").value="";setView("lib")}
+ if(v==="lib"){if(QUICK.includes(navActive())||F.space||F.bbox)F={aimin:F.aimin};setView("lib")}
+ else if(v==="sug"||v.startsWith("p-")||v==="names"||v==="space"||v==="map"){if(v==="sug"&&view!=="sug")J={why:"",min:JLINE};delete F.space;delete F.bbox;setView(v)}
+ else{F={aimin:F.aimin};if(v==="recent")F.added=String((facets&&facets.recent_days)||30);if(v==="child")F.review="child-in-shot";if(v==="untagged")F.review="untagged";if(v==="fav")F.review="favorite";if(v==="dates")F.dates="all";if(v==="day")F.day="today";$("#q").value="";setView("lib")}
  if(mqPhone.matches&&drawer){drawer=false;layout()}});
+$("#qtext").onchange=()=>{if($("#q").value.trim()&&simId===null){syncUI();reset()}};
 let qt=null;$("#q").oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{simId=null;syncUI();reset()},500)};
 $("#close").onclick=()=>{confirmBox("Stop the gallery server?",["The page stops working until you run media-intake gallery again. A Trash, Erase or Share that is already running keeps going on its own."],false,
  async()=>{try{await api("/api/close",{})}catch(e){}document.body.replaceChildren(el("p","empty big","Gallery stopped. You can close this tab."))});$("#mgo").textContent="Stop the server"};
@@ -5266,6 +5667,8 @@ $("#csize").oninput=()=>{document.documentElement.style.setProperty("--crop",$("
 // ---------------------------------------------------------------- start
 layout();buildSections();syncUI();
 loadFacets().then(()=>reset()).then(attachJob).catch(loadError);
+// On this day past midnight: the sidebar counts follow the local date (the list re-reads on its next load)
+let dayNow=new Date().toDateString();setInterval(()=>{const d=new Date().toDateString();if(d!==dayNow){dayNow=d;loadFacets().catch(()=>{})}},60000);
 </script></body></html>
 """
 

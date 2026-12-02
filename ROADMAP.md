@@ -130,26 +130,30 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
       docs/gallery.md, "Burst stacks").
 - [x] Record a camera's `BurstUUID` as `burst_id` in plan entries (Apple `BurstUUID`, Google
       `XMP-GCamera:BurstID`; docs/intake.md, "Burst id").
-- [ ] Map view without leaking locations: offline vector tiles (or none); never fetch
-      tiles for private photos from a third-party server.
-- [ ] Best shot per burst and near-duplicate set: pick the sharpest, best-exposed frame
+- [x] Map view without leaking locations: offline vector tiles (or none); never fetch
+      tiles for private photos from a third-party server. Done the "none" way: GPS points
+      clustered on a plain SVG with a graticule and your named places, a `bbox=` filter
+      (`map_view.py`, docs/gallery.md "Map"). Offline vector tiles stay possible later.
+- [x] Best shot per burst and near-duplicate set: pick the sharpest, best-exposed frame
       (eyes open where faces are found) as the cover, and offer the rest to Suggested junk
-      with the reason "Not the best shot"; never trash on its own. (Done: `media-intake
+      with the reason "Not the best shot"; never trash on its own. `media-intake
       best-shot` picks it by sharpness and exposure and writes `AI|bestshot/` tags;
       docs/gallery.md, "Best shot"; Suggested junk, `suggest-trash` and the stack's cover
-      read them. Left: eyes open.)
-- [ ] "On this day": a sidebar view of photos and videos taken on today's date in past
-      years, grouped by year; hides flagged, trashed and erased items like every view.
-- [ ] Albums: hand-picked collections that cross dates and events (stored in sidecars like
-      `Event|`, or a private state file), with rename and merge; **Share album** makes one
-      stripped share-safe folder.
-- [ ] Free up space: a read-only report of what takes room (largest videos, duplicate sets,
+      read them. Eyes open is a heuristic from YuNet's eye landmarks (`eyes.py`), weighed only
+      when every frame has a face; not yet checked on real bursts.
+- [x] "On this day": a sidebar view of photos and videos taken on today's date in past
+      years, grouped by year; hides flagged, trashed and erased items like every view
+      (`on_this_day.py`, docs/gallery.md).
+- [x] Albums: hand-picked collections that cross dates and events, with rename and merge;
+      **Share album** makes one stripped share-safe folder (`Album|<name>` sidecar tags,
+      `albums.py`, docs/gallery.md "Albums").
+- [x] Free up space: a read-only report of what takes room (largest videos, duplicate sets,
       Suggested junk, cached proxies) with the space each would free, and links into the
-      gallery to act on it. Changes nothing itself. The report is done (`media-intake space`,
-      docs/gallery.md "Free up space"); left: the links into the gallery (a view per section,
-      or the report as a gallery page).
-- [ ] Backup health in the gallery: when the last `backup` ran, to which drive, and how many
-      library files are not on it yet; a link to the command to run. Read-only.
+      gallery to act on it. Changes nothing itself (`media-intake space`, and the gallery's
+      Free up space page whose sections open in the grid; docs/gallery.md "Free up space").
+- [x] Backup health in the gallery: when the last `backup` ran, to which drive, and how many
+      library files are not on it yet; a link to the command to run. Read-only
+      (`backup_health.py`, docs/backup.md "Backup health").
 - [x] Bulk edits on a selection: add/remove tags, set event, rotate.
 - [x] Select all in the gallery (header button, Ctrl+A / Cmd+A): every tile shown, a closed
       stack's cover only, the pages loaded so far (docs/gallery.md, "Actions").
@@ -191,13 +195,14 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
       what they say (`search --text`, `index --text` for older photos); flagged and erased
       files never indexed, erase and verify-gone cover the index (docs/search.md, "Text in
       photos").
-- [ ] The gallery's search box for the text in photos (`search --text --format machine`
-      gives the same lines it parses today).
+- [x] The gallery's search box for the text in photos: a **Text in photos** box under the
+      search runs the same code as `search --text` (`text_search.py`; docs/gallery.md).
 - [x] Local captions: a short description of each photo from the local vision model
       (Ollama, already used by `vlm-trash`), kept in the sidecar as the tool's own field and
       searchable; off by default, resumable overnight like `vlm-trash --all`
       (`media-intake captions`, found by `search --text`; docs/search.md, "Local captions").
-- [ ] Captions for videos (a few sampled frames, as `vlm-trash` does); photos only today.
+- [x] Captions for videos (a few sampled frames, as `vlm-trash` does; docs/search.md,
+      "Local captions").
 - [x] Video near-duplicates (perceptual video hash) for re-encoded or trimmed copies
       (`videohash.py`; docs/intake.md, Duplicates).
 - [x] Text search quality: prompt ensembles for queries (`--no-ensemble` to compare) and
@@ -209,6 +214,12 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
 ## Milestone 0.4: more sources
 
 - [ ] HEIC/HEIF (pillow-heif), DNG/RAW previews, iPhone Live Photos (HEIC/JPG + MOV pairs).
+      (Done: `plan` pairs Live Photos by ContentIdentifier, or name and time; the gallery
+      shows a pair as one tile with a Live badge and Play Live, and acts on both halves;
+      trash, forget, erase, to-records and the gallery refuse to delete one half alone
+      (`live_photos.py`, docs/intake.md). DNG and GPR thumbnails and previews come from
+      their embedded JPEG (`raw_preview.py`). Left: HEIC full size without the venv, and
+      Live Photos and RAW checked on real files.)
 - [x] Samsung and Google motion photos: the embedded video is scanned with the photo (one
       it can't extract is "not checked", never clean) and dropped from share copies
       (`motion.py`; docs/intake.md). Not yet checked on real phone files.
@@ -216,7 +227,9 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
       against the library: `media_intake/exports.py`, the `export` date source
       (docs/intake.md, "Cloud exports"). Not yet checked on a real export.
 - [ ] External drive queue: tested on real exFAT/NTFS/HFS+ drives; checksum-verified,
-      resumable copies; faster parallel copy.
+      resumable copies; faster parallel copy. (Done: copies into staging are hashed on read
+      and on read-back, resumed from `stage-verified.jsonl`, and run `drive.copy_workers` at
+      a time; `stage_copy.py`, docs/queue.md. Left: real drives.)
 - [x] Messaging media beyond WhatsApp (Signal, Telegram exports) behind explicit allowlist
       entries, never a whole `Android/` tree. Telegram's Android folders and Signal's
       `Movies/Signal` by config entry, Telegram Desktop exports (media folders only) and
@@ -252,9 +265,9 @@ The goal: someone else can install it on Fedora, import a phone, and trust it.
 
 ## Later
 
-- Plugin hooks for project-specific steps: started (`after_tag`, `gallery_views`,
-  `docs/plugins.md`). Next: a hook to move library files into a project folder
-  (promote), and hooks on erase/trash so a plugin can drop its own records.
+- Plugin hooks for project-specific steps: `after_tag`, `gallery_views`, `after_erase`,
+  `after_trash`, and `promote` with `after_promote` and `promote_target`
+  (`docs/plugins.md`). Next: a gallery button for promote.
 - Index portability between machines (paths relative to roots); one importing machine,
   others read-only.
 - An always-on home-server mode (still single-user, still local network only).

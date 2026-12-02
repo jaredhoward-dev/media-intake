@@ -41,9 +41,12 @@ import config  # noqa: E402
 import dates  # noqa: E402
 import devices  # noqa: E402
 import exports  # noqa: E402
+import live_photos  # noqa: E402  (Live Photo pairs and the guard that keeps a pair together; stdlib only)
 import owner  # noqa: E402
+import plugins  # noqa: E402  (after_erase, after_trash: docs/plugins.md)
 import places as myplaces  # noqa: E402  (My places: Place|<name> tags, <state>/places.json)
 import sources  # noqa: E402
+import stage_copy  # noqa: E402  (stage's checksum-verified, resumable copies)
 import videohash  # noqa: E402
 import vlm_trash  # noqa: E402  (TRASH_MIN, junk_score: the vision check's one line; stdlib only at import)
 
@@ -217,11 +220,18 @@ def gallery_thumb_path(sha, turn):
     return os.path.join(THUMBS, f"{sha}-r{turn % 360}.jpg")
 
 
+def gallery_raw_preview_path(sha):
+    """raw_preview.py's copy of the preview JPEG a RAW photo (DNG, GPR) of this content embeds, upright and
+    scaled down: <sha256>-raw.jpg beside the thumbnails, which the gallery makes from it."""
+    return os.path.join(THUMBS, f"{sha}-raw.jpg")
+
+
 def gallery_cache_paths(sha):
     """gallery.py's cached copies of this content (keyed by sha256): every thumbnail variant (each rotation,
-    and <sha256>.jpg, the content-only key before rotation was part of it), its H.264 video proxy and the
-    record that no proxy could be made of it (<sha256>.failed)."""
+    and <sha256>.jpg, the content-only key before rotation was part of it), a RAW photo's extracted preview,
+    its H.264 video proxy and the record that no proxy could be made of it (<sha256>.failed)."""
     return ([os.path.join(THUMBS, sha + ".jpg")] + [gallery_thumb_path(sha, t) for t in THUMB_TURNS]
+            + [gallery_raw_preview_path(sha)]
             + [os.path.join(PROXIES, sha + ext) for ext in (".mp4", ".failed")])
 
 
@@ -563,32 +573,39 @@ def cmd_stage(a):
         a.batch = default_batch(root, a.kind, files, os.path.abspath(a.origin or root))
         print(f"batch {a.batch}")
     raw = private_dir(os.path.join(private_dir(bdir(a.batch)), "raw"))
-    prog = Progress("stage", f"copying {len(files):,} media files into the batch (size-checked)",
+    prog = Progress("stage", f"copying {len(files):,} media files into the batch (checksum-verified)",
                     unit="files staged", hits=None, total=len(files))
     # Google Takeout JSON / iCloud CSV beside the files, a Telegram export's result.json (exports.py): their
     # dates and places ride in the manifest.
     exported, ec = exports.scan(root, files) if a.kind in ("drive", "folder") else ({}, {})
+    # stage_copy.py: hashed while read, read back, renamed in whole; resumable; a phone or camera one at a time
+    workers = CFG["copy_workers"] if a.kind in ("drive", "folder") else 1
+    _, failed, resumed = stage_copy.stage_files(files, raw, bdir(a.batch), workers, prog.tick, a.skip_failed)
+    gave_up = stage_copy.load_skipped(bdir(a.batch))  # --skip-failed: failed twice, never staged
+    prev = (load(os.path.join(bdir(a.batch), "manifest.json"), {}) or {}).get("files") or {}
+    journal = stage_copy.load_journal(bdir(a.batch)) if failed else {}
     for path, rel in files:
-        dst = os.path.join(raw, rel)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if rel in gave_up:  # never staged, never offloaded: offload checks only the size against an entry
+            continue
+        if rel in failed:
+            # The earlier entry stays only while the source is still the version its verified copy came from;
+            # a source changed in place (even to the same size) must not keep an entry offload would trust.
+            if rel in prev and os.path.isfile(os.path.join(raw, rel)) and stage_copy.source_matches(journal.get(rel), path):
+                man[rel] = prev[rel]
+            continue
         st = os.stat(path)
-        if not (os.path.exists(dst) and os.path.getsize(dst) == st.st_size):
-            shutil.copyfile(path, dst)
-            os.utime(dst, (st.st_mtime, st.st_mtime))
-        if os.path.getsize(dst) != st.st_size:
-            sys.exit(f"size mismatch after copy: {rel}")
         origin = os.path.join(os.path.abspath(a.origin), rel) if a.origin else path
         man[rel] = dict(src=origin, size=st.st_size, **({"export": exported[rel]} if rel in exported else {}))
         app = sources.export_app(root, rel) if a.kind in ("drive", "folder") else None
         if app:  # the staged folder may be the export itself: plan's category can't see that from rel
             man[rel]["app"] = app
-        prog.tick()
     for dirpath, _, names in os.walk(root) if a.kind == "gopro" else []:
         for n in names:
             if os.path.splitext(n)[1].lower() in sources.CAMERA_JUNK_EXT:
                 skipped["gopro preview (.lrv/.thm)"] += 1
     save(os.path.join(bdir(a.batch), "manifest.json"), dict(kind=a.kind, root=os.path.abspath(a.origin or root), files=man, **extra))
-    print(f"staged {plural(len(man), 'media file')} into {raw}")
+    print(f"staged {plural(len(man), 'media file')} into {raw}"
+          + (f" ({resumed:,} already staged and verified)" if resumed else ""))
     if exported or ec.get("ambiguous"):  # only the export kinds this source had
         got = ", ".join(f"{name} {ec[k]}" for k, name in (("google", "Google Takeout"), ("icloud", "iCloud"),
                                                           ("telegram", "Telegram")) if ec[k])
@@ -600,8 +617,13 @@ def cmd_stage(a):
     for k, what in exports.REFUSED.items():  # a symlinked, oversized or non-UTF-8 JSON/CSV: its media get no export date
         if ec.get(k):
             skipped[what] = ec[k]
+    if gave_up:
+        skipped[f"failed the copy twice (--skip-failed; never staged; in {stage_copy.SKIPPED})"] = len(gave_up)
     for k, v in skipped.items():
         print(f"  skipped {v} {k}")
+    if failed:  # counts only: the names are in the batch's stage-failed.json
+        sys.exit(f"{plural(len(failed), 'file')} failed the checksum-verified copy and {'was' if len(failed) == 1 else 'were'} "
+                 f"not staged (listed in the batch's {stage_copy.FAILED}); run stage again to retry them")
     if man:
         next_hint(["plan", a.batch])
 
@@ -655,20 +677,26 @@ def cmd_plan(a):
     except ValueError as e:
         sys.exit(str(e))
     rows = []
+    verified = stage_copy.load_journal(b)  # stage's sha256s, reused only while a staged file is exactly as logged
     for rel in sorted(man["files"]):
         p = os.path.join(raw, rel)
         dd = dated[p]
         ext = os.path.splitext(rel)[1].lower()
         dh, w, h = dhash(p) if ext in IMG else (None, 0, 0)
         vh, vnote = videohash.video_hash(p) if ext in VID else (None, None)
-        rows.append(dict(rel=rel, sha=sha256(p), size=os.path.getsize(p), date=dd.dt.isoformat(), date_src=dd.src,
+        rows.append(dict(rel=rel, sha=stage_copy.logged_sha(verified.get(rel), p) or sha256(p),
+                         size=os.path.getsize(p), date=dd.dt.isoformat(), date_src=dd.src,
                          date_tz=dd.tz, date_from=dd.base, date_note=dd.note, date_suspect=dd.suspect,
                          chapter_of=dd.chapter_of, device=dd.device, device_model=dd.model,
                          burst_id=dd.burst_id,  # the camera's BurstUUID / GCamera BurstID, for bursts.py
+                         content_id=dd.content_id,  # Apple's Live Photo ContentIdentifier, for live_photos.py
                          export_gps=exports.gps_of(man["files"][rel]),  # tag's place when the file has no GPS
                          cat=category(rel, kind, man["files"][rel].get("app")), dhash=dh, w=w, h=h, ext=ext,
                          vhash=vh, vhash_note=vnote))  # videohash frame dHashes ([] + a note: not compared)
         prog.tick()
+    live = live_photos.pairs(rows)  # iPhone Live Photos: still <-> MOV, so trash and forget keep them together
+    for r in rows:
+        r["live_pair"] = live.get(r["rel"])
 
     pref = {"photo": 5, "video": 5, "gopro": 5, "screenshot": 3, "screenrec": 3}
     CAMERA = ("photo", "gopro")  # camera originals: one is never a near-duplicate of another
@@ -1917,6 +1945,7 @@ def cmd_sweep_erased(a):
         date_recs, _ = date_forget(set(paths))
         path_recs, _ = path_forget(set(paths))
     on_drive = sum(v for k, v in found.items() if k.startswith("drive:"))
+    plugin_failed = plugins.notify("after_erase", sig, paths) if paths else 0
     print(f"sweep-erased: {sum(found.values())} copies deleted in {where_}" + counts
           + (f"\n  sidecars (.xmp)              {stats['sidecars'] + sum(orphans.values())}"
              if stats["sidecars"] or orphans else "")
@@ -1931,7 +1960,8 @@ def cmd_sweep_erased(a):
           + (f"\n  backup record entries        {backups}" if backups else "")
           + (f"\n  your places' records         {place_recs}" if place_recs else "")
           + (f"\n  date records                 {date_recs}" if date_recs else "")
-          + (f"\n  refile and resume records    {path_recs}" if path_recs else ""))
+          + (f"\n  refile and resume records    {path_recs}" if path_recs else "")
+          + (f"\n  plugins that failed          {plugin_failed}" if plugin_failed else ""))
     if home:
         print("  (not swept: toolchains, package/build caches, container storage, .git, node_modules)")
     if in_git:
@@ -2047,12 +2077,22 @@ def cmd_erase(a):
     quar = os.path.join(STATE, "quarantine", a.batch)
     q = load(os.path.join(quar, "quarantine.json"), {})
     man = load(os.path.join(bdir(a.batch), "manifest.json"), {"files": {}})
-    plan = load(os.path.join(bdir(a.batch), "plan.json"), [])
+    try:
+        plan = load(os.path.join(bdir(a.batch), "plan.json"), [])
+    except ValueError:
+        plan = None
+    if not isinstance(plan, list):  # its rows name the phone copies and the Live Photo pairs: fail safe
+        sys.exit(f"not erasing anything: {os.path.join(bdir(a.batch), 'plan.json')} cannot be read "
+                 "(restore it from a backup, or move it aside)")
     if a.phone and (refusal := folder_refusal(man)):
         sys.exit(refusal + " (run erase without --phone)")
     if not q:
         sys.exit("quarantine is empty (copies left on a drive that was unplugged at erase time: "
                  f"media-intake sweep-erased {a.batch} --drive DRIVE)")
+    if not getattr(a, "forget_paths", None):  # forget checked its own files; its batch has no plan
+        # A quarantined half whose partner is filed, released or in review: the same refusal as trash and forget.
+        live_split(live_photos.quarantine_refusals(plan, q, quar), "erasing", getattr(a, "split_live_photo", False),
+                   "Forget the other half too (media-intake forget FILE) to erase the Live Photo whole")
     need_device(a)
     if not a.yes:
         index = load(os.path.join(STATE, "index.json"), {}) or {}
@@ -2219,6 +2259,7 @@ def cmd_erase(a):
             print(f"drive free space wiped: {mb} MB of zeros in {secs:.0f} s" + (f"\n  {note}" if note else ""))
         except SystemExit as e:
             print(f"drive free space NOT wiped: {e}")
+    plugin_failed = plugins.notify("after_erase", shas, gone)  # after every delete; a failure never undoes one
     left = collections.Counter({"exact copies inside git repos (listed, not deleted)": len(in_git),
                                 "near-duplicates left where they are": near_left,
                                 "phone thumbnails the phone refused to delete": prefused,
@@ -2235,7 +2276,8 @@ def cmd_erase(a):
                                 "date records that could not be rewritten (datecheck.json or date-fixes.json "
                                 "keeps the names)": int(bool(date_err)),
                                 "refile and resume records that could not be rewritten (refiles.json, "
-                                "vlm-progress.json or captions-progress.json keeps the names)": int(bool(path_err))})
+                                "vlm-progress.json or captions-progress.json keeps the names)": int(bool(path_err)),
+                                "plugins that failed after_erase (their own records may keep the files)": plugin_failed})
     ok = verify_gone(sig, a.drive, left)
     # The coverage report: every place this erase reached (counts), what it left, what it could not check.
     reached = {"quarantined files (state folder, quarantine/)": len(q),
@@ -2340,6 +2382,7 @@ def cmd_forget(a):
     bad = [f for f in files if os.path.islink(f) or not os.path.isfile(f)]
     if bad:
         sys.exit(f"not forgetting anything: {len(bad)} of {len(files)} are missing or not regular files")
+    live_guard(files, "erasing", getattr(a, "split_live_photo", False))
     a.phone = None  # forget never deletes from a phone: erase_warning and need_device read it
     need_device(a)
     if not a.yes:
@@ -2562,6 +2605,7 @@ def cmd_to_records(a):
         sys.exit(f"to-records: {plural(len(again), 'file')} already handed to records (to-records --list); "
                  "nothing handed over")
     inbox = records_inbox(create=a.yes)
+    records_live_note(items)
     if not a.yes:
         print(f"dry run: would copy {plural(len(items), 'file')} to the records inbox ({shown_path(inbox)}) and "
               "hold the originals until `media-intake to-records --finish`:")
@@ -2584,7 +2628,7 @@ def cmd_to_records(a):
             sq_path = os.path.join(qroot, it["batch"], "quarantine.json")
             sq = load(sq_path, {}) or {}
             rel = free_rel(hq, hdir, os.path.basename(it["rel"]))
-            hq[rel] = dict(sq[it["rel"]], from_batch=it["batch"])
+            hq[rel] = dict(sq[it["rel"]], from_batch=it["batch"], from_rel=it["rel"])  # from_rel: --finish's Live Photo check
             save(os.path.join(hdir, "quarantine.json"), hq)
             row["rel"] = rel
             rows.append(row)
@@ -2666,6 +2710,7 @@ def records_finish(a):
               + (f"; {len(gone)} originals already erased" if gone else ""))
         save_handoffs([r for r in rows if r not in drop])
         return
+    records_live_guard(due, hdir, getattr(a, "split_live_photo", False))
     a.phone = None
     need_device(a)
     if not a.yes:
@@ -2690,6 +2735,7 @@ def records_finish(a):
             rel = free_rel(q, quar, r["rel"])
             e = dict(hq.get(r["rel"]) or dict(reasons=["owner"], sha=r["sha"], size=r["size"], dst=None))
             e.pop("from_batch", None)
+            e.pop("from_rel", None)
             q[rel] = e
             save(qfile, q)
             os.replace(os.path.join(hdir, r["rel"]), os.path.join(quar, rel))
@@ -2704,6 +2750,46 @@ def records_finish(a):
     a.batch, a.forget_stats, a.forget_paths = batch, stats, lib
     print(f"erasing {plural(len(due), 'held original')} ({why}); the copies in the records inbox stay")
     cmd_erase(a)
+
+
+def records_live_guard(due, hdir, split):
+    """to-records --finish: refuse, as forget and erase do, to erase a held original that is one half of an
+    iPhone Live Photo while its other half (the same document, in motion) stays in the library. A held library
+    file is checked like forget's; a held quarantined one against its batch's plan.json (by the rel recorded at
+    hand-off; one handed over before that was recorded is not checked). Halves both due go together."""
+    lib = [r["path"] for r in due if r["kind"] == "library"]
+    try:
+        hits = live_photos.refusals(lib, STATE)
+        hq = load(os.path.join(hdir, "quarantine.json"), {}) or {}
+        for r in due:
+            e = hq.get(r.get("rel")) if r["kind"] != "library" else None
+            if e and e.get("from_batch") and e.get("from_rel") and BATCH_NAME.match(e["from_batch"]):
+                try:
+                    plan = load(os.path.join(bdir(e["from_batch"]), "plan.json"), [])
+                except ValueError:
+                    plan = None
+                hits += [(os.path.join(hdir, r["rel"]), y)
+                         for _, y in live_photos.quarantine_refusals(plan, {e["from_rel"]: e}, hdir)]
+    except live_photos.Unreadable as e:
+        if not split:
+            sys.exit(f"{e}\nOr pass {SPLIT_LIVE} to go ahead without the check.")
+        print(f"  the Live Photo check was skipped ({SPLIT_LIVE}): a batch plan cannot be read")
+        return
+    going = {os.path.realpath(x) for x in lib}
+    live_split([(f, y) for f, y in hits if os.path.realpath(y) not in going], "erasing", split,
+               "Hand the other half to records too (media-intake to-records FILE), or keep both")
+
+
+def records_live_note(items):
+    """to-records hand-off: name each Live Photo partner a handed library file leaves in the library, since
+    --finish refuses to erase one half alone. Never stops the copy (copying deletes nothing)."""
+    try:
+        hits = live_photos.refusals([it["path"] for it in items if it["kind"] == "library"], STATE)
+    except live_photos.Unreadable:
+        return
+    for f, y in hits:
+        print(f"  {os.path.basename(f)} is half of an iPhone Live Photo; its other half {shown_path(y)} stays in the "
+              "library, and --finish keeps both until you hand it over too (or pass --split-live-photo)")
 
 
 def cmd_offload(a):
@@ -2924,6 +3010,8 @@ def trash_files(files, batch=None, phone=None, dry=False):
     if rerr:
         print(f"refile and resume records of the trashed files not dropped: {rerr}")
     marked, spared, err = mark_trashed_copies(gone, index)
+    if gone_paths:  # after the deletes, never on a dry run (it returned above); a failure never undoes one
+        plugins.notify("after_trash", gone, gone_paths)
     print(f"trashed {n} files; sidecars {sc}; thumbnails {th}; phone {ph}"
           + (f"; recognition rows and crops {recog_count(rec)}" if recog_count(rec) else "")
           + ("; the recognition store could not be read (check it)" if rec["store unreadable"] else "")
@@ -2953,6 +3041,33 @@ def digikam_rejected(roots):
     return sorted(out)
 
 
+SPLIT_LIVE = "--split-live-photo"
+
+
+def live_guard(files, verb, split=False):
+    """Refuse to delete one half of an iPhone Live Photo (live_photos.py) while the other half stays on disk:
+    exit naming each partner, before anything is asked or deleted. split (--split-live-photo): the caller
+    means to delete only the half it named; the partner is still named, then kept."""
+    try:
+        hits = live_photos.refusals([os.path.abspath(f) for f in files], STATE)
+    except live_photos.Unreadable as e:  # fail safe: a plan it cannot read may hold the pair
+        if not split:
+            sys.exit(f"{e}\nOr pass {SPLIT_LIVE} to go ahead without the check.")
+        print(f"  the Live Photo check was skipped ({SPLIT_LIVE}): a batch plan cannot be read")
+        return
+    live_split(hits, verb, split)
+
+
+def live_split(hits, verb, split, whole="Select both halves to delete the Live Photo whole"):
+    """Exit naming each Live Photo partner a delete would leave behind, or with split name each and go on."""
+    if not hits:
+        return
+    if not split:
+        sys.exit(live_photos.refusal_message(hits, verb, SPLIT_LIVE, whole))
+    for f, y in hits:
+        print(f"  {os.path.basename(f)}: its Live Photo half {shown_path(y)} stays ({SPLIT_LIVE})")
+
+
 def cmd_trash(a):
     if a.from_digikam:
         if a.args:
@@ -2961,8 +3076,10 @@ def cmd_trash(a):
         print(f"{len(hits)} library files marked Rejected in digiKam")
         for h in hits:
             print("  " + os.path.relpath(h, HOME))
+        live_guard(hits, "trashing", a.split_live_photo)
         if not a.yes:
-            rerun_with_yes(["trash", "--from-digikam", *(["--phone", a.phone] if a.phone else [])])
+            rerun_with_yes(["trash", "--from-digikam", *(["--phone", a.phone] if a.phone else []),
+                            *([SPLIT_LIVE] if a.split_live_photo else [])])
             return
         sys.exit(0 if trash_files(hits, phone=a.phone) else 1)
     args = list(a.args)
@@ -2972,12 +3089,14 @@ def cmd_trash(a):
         batch = args.pop(0)
     if not args:
         sys.exit("trash wants FILE... (or --from-digikam)")
+    live_guard(args, "trashing", a.split_live_photo)
     # A delete (and a phone delete above all) needs an explicit --yes; without it, a dry run that says what
     # would go. It exits 1, as the real run would, when a file would be refused.
     ok = trash_files(args, batch, a.phone, dry=not a.yes)
     if not a.yes:
         rerun_with_yes(["trash", *(["--batch", batch] if batch else []), *args,
-                        *(["--phone", a.phone] if a.phone else [])], ok)
+                        *(["--phone", a.phone] if a.phone else []), *([SPLIT_LIVE] if a.split_live_photo else [])],
+                       ok)
     sys.exit(0 if ok else 1)
 
 
@@ -3512,6 +3631,11 @@ def cmd_refile(a):
     refile.cmd_refile(a)
 
 
+def cmd_promote(a):
+    import promote  # docs/intake.md, "Promoting files into a project folder"
+    promote.cmd_promote(a)
+
+
 def cmd_mark_used(a):
     need_exiftool()
     if not POST_SLUG.match(a.post):
@@ -3661,6 +3785,8 @@ def build_parser(prog=None):
     h_phone = "its folder, e.g. under /run/user/$UID/gvfs/ (connected and unlocked)"
     h_drive = "the backup drive: the folder it is mounted on, e.g. /run/media/$USER/<label>"
     h_yes = "don't ask: delete now (without it you are asked to type {word})"
+    h_split_live = ("delete only the half of an iPhone Live Photo you named and keep the other (without it, "
+                    "naming one half alone is refused)")
     ap = argparse.ArgumentParser(prog=prog, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True, metavar="<command>", title="commands")
 
@@ -3687,6 +3813,8 @@ def build_parser(prog=None):
     s.add_argument("--batch", help="batch name (default: <device id>-<YYYYMMDD> from the files' camera details)")
     s.add_argument("--only", metavar="LISTFILE", help="stage only these paths, relative to SOURCE, one per line "
                    "(the queue uses it for its chunks)")
+    s.add_argument("--skip-failed", action="store_true", help="leave out a file whose copy failed twice, "
+                   "source unchanged (a bad sector); it is listed in the batch's stage-skipped.json")
     s.add_argument("--origin", metavar="PHONE", help="the phone or camera the files really came from, when SOURCE "
                    "is an earlier copy of it (so erase --phone can reach it)")
 
@@ -3754,6 +3882,7 @@ def build_parser(prog=None):
     s.add_argument("--keep-phone-thumbnails", action="store_true", help="don't remove DCIM/.thumbnails and "
                    "Pictures/.thumbnails on the phone (removed by default with --phone)")
     s.add_argument("--no-wipe-free", action="store_true", help="skip overwriting the backup drive's free space")
+    s.add_argument(SPLIT_LIVE, dest="split_live_photo", action="store_true", help=h_split_live)
 
     s = cmd("forget", "DELETES library files and every copy, as erase does (a private file found later)",
             "Erase library files for good, the same way erase does for a batch: every identical copy in your\n"
@@ -3766,6 +3895,7 @@ def build_parser(prog=None):
                    + ", then overwrite its free space (checked before anything is asked)")
     s.add_argument("--yes", action="store_true", help=h_yes.format(word="ERASE"))
     s.add_argument("--no-wipe-free", action="store_true", help="skip overwriting the backup drive's free space")
+    s.add_argument(SPLIT_LIVE, dest="split_live_photo", action="store_true", help=h_split_live)
 
     s = cmd("to-records", "hand photos of documents to your records tool's inbox; --finish erases the originals",
             "Copy photos of documents (an ID, a passport, a payment card, a receipt: library files, or quarantined\n"
@@ -3788,6 +3918,7 @@ def build_parser(prog=None):
     s.add_argument("--yes", action="store_true", help="copy (or with --finish, erase) now; without it a dry run")
     s.add_argument("--no-wipe-free", action="store_true", help="with --finish --drive: skip overwriting the "
                    "backup drive's free space")
+    s.add_argument(SPLIT_LIVE, dest="split_live_photo", action="store_true", help="with --finish: " + h_split_live)
 
     s = cmd("verify-gone", "check that erased files left no copy behind; changes nothing (exit 1 if one is left)",
             "Search your home folder (and the backup drive with --drive) for any copy of what was erased, and\n"
@@ -3850,6 +3981,7 @@ def build_parser(prog=None):
     s.add_argument("--phone", metavar="PHONE", help="also delete their originals from this phone or camera: "
                    + h_phone)
     s.add_argument("--from-digikam", action="store_true", help="trash the library files marked Rejected in digiKam")
+    s.add_argument(SPLIT_LIVE, dest="split_live_photo", action="store_true", help=h_split_live)
     s.add_argument("--yes", action="store_true", help="delete now; without it, a dry run")
 
     s = cmd("not-trash", "Keep a suggested file: it is never suggested as junk again",
@@ -3960,6 +4092,21 @@ def build_parser(prog=None):
                    "the last one)")
     s.add_argument("--yes", action="store_true", help="move the files (without it, a dry run)")
 
+    s = cmd("promote", "move library files into a project folder; a dry run until --yes",
+            "Move library files, each with its .xmp sidecar, into a project folder from the config, and\n"
+            "update every record of their paths, as refile does. Never replaces a file; each run is\n"
+            "recorded, so --undo puts it back. Plugins hear of it (after_promote; docs/plugins.md).",
+            "renames library files and their sidecars (same filesystem only), the records that name them in "
+            "the state folder, and refiles.json; the photos and videos themselves are never written.",
+            "no file; a folder a move leaves empty is removed.")
+    s.add_argument("files", nargs="*", metavar="FILE", help=h_files)
+    s.add_argument("--to", metavar="PROJECT", help="the project's key in the config ([projects.PROJECT])")
+    s.add_argument("--into", metavar="SUBFOLDER", help="a folder inside the project folder (default: what a "
+                   "plugin's promote_target says, else the project folder itself)")
+    s.add_argument("--undo", nargs="?", const="last", metavar="ID", help="put back one earlier promote (default: "
+                   "the last one)")
+    s.add_argument("--yes", action="store_true", help="move the files (without it, a dry run)")
+
     s = cmd("mark-used", "record that library files were used in a post (a Used|<post> tag)",
             "Tag library files as used in a post, so find --unused-since and --never-used can skip them.",
             "the files' sidecars.",
@@ -3989,7 +4136,7 @@ def build_parser(prog=None):
 LOCKED = {"stage", "plan", "scan", "apply", "release", "erase", "forget", "to-records", "sweep-erased", "offload",
           "purge-review",
           "trash", "not-trash", "suggest-trash", "tag", "tag-files", "mark-used", "migrate-tags", "fix-dates",
-          "refile"}
+          "refile", "promote"}
 # check-dates writes only its own report in the state folder, so a long run never blocks the gallery's edits.
 READ_ONLY = {"quarantine", "verify-gone", "wipe-free", "share-copy", "social-copy", "find", "check-dates"}
 

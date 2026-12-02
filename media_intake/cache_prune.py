@@ -11,7 +11,8 @@ that leaves the library some other way than trash / forget / erase keeps its fil
 
   - <sha256>.jpg, the content-only thumbnail older versions wrote (never served now);
   - <sha256>-r<turn>.jpg when no library copy of that content shows that turn;
-  - every thumbnail and proxy of content no longer in the library.
+  - every thumbnail, RAW preview (<sha256>-raw.jpg, raw_preview.py) and proxy of content no longer in the
+    library.
 
 "In the library" is what the gallery lists (gallery.scan_library: the library roots from config.toml, never
 the state folder or a flagged file), each file's sha256 from index.json when its size matches, else hashed
@@ -29,7 +30,7 @@ import gallery  # noqa: E402  (scan_library, thumb_turn: what the gallery shows,
 import intake  # noqa: E402  (THUMBS, PROXIES, sha256)
 import library_lock  # noqa: E402
 
-THUMB_NAME = re.compile(r"([0-9a-f]{64})(?:-r(0|90|180|270))?\.jpg")
+THUMB_NAME = re.compile(r"([0-9a-f]{64})(?:-r(0|90|180|270)|(-raw))?\.jpg")  # -raw: raw_preview.py
 PROXY_NAME = re.compile(r"([0-9a-f]{64})\.(?:mp4|failed)")  # a proxy, or the record that none could be made
 LEGACY, TURN, GONE_THUMB, GONE_PROXY = ("legacy thumbnails (<sha256>.jpg)", "thumbnails of a turn no copy shows",
                                         "thumbnails of content not in the library",
@@ -56,13 +57,15 @@ def thumb_reason(name, used, certain):
     m = THUMB_NAME.fullmatch(name)
     if not m:
         return None
-    sha, turn = m.group(1), m.group(2)
-    if turn is None:
+    sha, turn, raw = m.group(1), m.group(2), m.group(3)
+    if turn is None and not raw:
         return LEGACY
     if not certain:
         return None
     if sha not in used:
         return GONE_THUMB
+    if raw:  # a RAW photo's extracted preview: kept while its content is in the library, whatever the turn
+        return None
     return None if int(turn) in used[sha] else TURN
 
 

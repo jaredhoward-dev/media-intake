@@ -125,6 +125,74 @@ except on an `--event` day: as with `plan --event`
 (a `PROJECT/` prefix, or a slug matching a project's `events` patterns) that
 day's photos and videos go to the project's folder.
 
+**Copies are checksum-verified and resumable** (`media_intake/stage_copy.py`,
+used by every `stage`, queued or not). Each file is read once from the source
+and hashed (sha256) as it is read, written under a temporary name in the
+batch's `stage-part/` folder (outside `raw/`, so nothing after stage ever sees
+a partial file), fsynced, dropped from the page cache, read back and hashed
+again. Only when both hashes and the sizes agree, and the source's size and
+modification time did not change meanwhile, is it renamed into `raw/` in one
+step, with the mode a plain copy gets (0666 less your umask, usually 0644; the
+temporary copy is 0600 while in flight), which the library file keeps.
+Otherwise the temporary copy (and any unverified copy at that place in `raw/`)
+is removed, the file is listed with a short reason in the batch's
+`stage-failed.json` and left out of the manifest, so it is never planned,
+filed or offloaded. When the source changed since an earlier stage verified
+its copy and the new copy fails, the earlier copy (still matching its
+`stage-verified.jsonl` line) stays in `raw/`, but its manifest entry is
+dropped too: offload checks a source only by its size against the manifest,
+so an entry for the earlier version could let a source changed in place to
+the same size be deleted while the library holds only the earlier copy. An
+entry stays only while the source still has the size and modification time
+that line records. A file `--skip-failed` skipped (below) never keeps an
+entry. Stage still copies the rest, then exits non-zero with the
+count (`3 files failed the checksum-verified copy and were not staged ...`),
+so the queue stops at stage; `run` again retries only those. The source is
+only ever read.
+
+**A file that fails every time** (a bad sector) would hold the queue at that
+chunk forever, so there is an explicit way past it:
+`media-intake queue run --skip-failed` (it passes `--skip-failed` to
+`media-intake stage`, which takes it too). Every failure is counted in the
+batch's `stage-attempts.json` by file, with the source's size and modification
+time; a changed file starts again at one. With the flag, the queue tries stage
+once more when it fails, and a file that fails for the second time with the
+same size and time is skipped: listed with its source path and reason in the
+batch's `stage-skipped.json` and in `<state>/queue/<label>/skipped.json`
+(both `0600`), left out of the manifest, so it is never staged, planned,
+filed or offloaded, and the chunk goes on. It stays on the source; nothing
+there is deleted or changed. `status --json` lists each skipped path under its
+source (`skipped`); `status` prints the count and the list's path (never the
+file names), and every later `run`, with the flag or without, says how many
+were skipped and where the list is. A first failure is never skipped, nor one
+whose file changed between attempts: the run stops as it does by default.
+Without the flag nothing changes: any failure stops the run. To try a skipped
+file again (after copying it off the drive another way, say), run
+`media-intake stage` for that batch without the flag: a good copy takes it off
+the list.
+
+Every verified copy adds a line to the batch's `stage-verified.jsonl` (the
+relative path, the source's size and modification time, the sha256, and the
+staged copy's own modification time and inode, `0600`). On a rerun a file
+whose staged copy still has that size and sha256, while the source still has
+that size and time, is skipped without reading the drive again; a staged copy
+without a line (staged by an older version) is kept only if its size and
+sha256 equal the source's. Interrupted temporary copies in `stage-part/` are
+removed when stage starts.
+
+Plan takes each file's sha256 from that log instead of reading the file again,
+but only when the staged file in `raw/` is still a regular file with exactly
+the logged size, modification time and inode. Anything else (the file was
+touched or replaced, a line can't be parsed, or the line was written by an
+older version without the staged copy's time and inode) and plan hashes the
+file itself, as before. Stage's next run fills in the missing fields for an
+older line, since it re-hashes the staged copy anyway.
+
+A drive or laptop folder is copied by a small
+thread pool, `[drive] copy_workers` (default 2, 1 to 8;
+[configuration.md](configuration.md)); use 1 for a slow spinning drive, where
+parallel reads seek. A phone or camera is copied one file at a time.
+
 **Wrapper.** plan, scan, tag, index and the VLM run behind the config's
 `[queue] wrapper`, a command prefix such as a memory-capping or locking
 wrapper (default none; `MEDIA_QUEUE_WRAPPER`, space-separated, overrides). If
@@ -212,7 +280,7 @@ next: fix broken (see above), then media-intake queue run --inhibit
 `media-intake queue status --json` prints the same as JSON for scripts:
 `sources` (per source: `label`, `kind`, `root`, `state`, `files`, `bytes`,
 `quarantined`, `in_review`, `changed`, `chunks_total`, `chunks_done`,
-`offloaded`, and `chunks`, each with its `batch`, `files`, `done` and either
+`offloaded`, `skipped` (the source paths `run --skip-failed` left out), and `chunks`, each with its `batch`, `files`, `done` and either
 the next `step` (and `error` and `log`) or its `quarantine`, `near_and_messaging`,
 `review_folder` and `trash_suggestions` counts), `waiting` (per item: `what`
 is `failed`, `review`, `offload` or `delete-folder`, with `label`,

@@ -100,7 +100,7 @@ class IntakeOutput(unittest.TestCase):
 
     def test_progress_lines_by_count_and_never_a_name(self):
         out = self.flow("2026-11-15-progress")
-        self.assertEqual(out["stage"][:2], ["stage: copying 12 media files into the batch (size-checked)",
+        self.assertEqual(out["stage"][:2], ["stage: copying 12 media files into the batch (checksum-verified)",
                                             "stage: 5 of 12 files staged"], out["stage"])
         self.assertIn("stage: 10 of 12 files staged", out["stage"])
         self.assertTrue(out["stage"][-1].startswith("staged 12 media files into "), "the summary still closes stage")

@@ -15,6 +15,12 @@ exposure is the share of pixels clipped to near black or near white. A frame wit
 loses to any frame under it; then the higher sharpness * (1 - clipped) wins; a tie goes to the earlier
 frame in the set. A file Pillow can't decode (RAW, HEIC without a plugin) is not scored and never tagged.
 
+Eyes open (eyes.py, only when `bash setup.sh --recognition` installed the YuNet face detector): when every
+scored frame of a set has a face, each frame's eye-openness (its lowest face's eye-patch contrast over its face
+contrast) is divided by the set's highest, and the sharpness term is multiplied by EYES_FLOOR + (1 - EYES_FLOOR)
+* that share: the frame with the most open eyes keeps its full score, one whose eyes look shut keeps about half.
+A set with any frame without a face, or a library without the model, ranks by sharpness and exposure only.
+
 Tags, in this tool's own namespace in the XMP sidecar only (docs/intake.md, "Tags: who writes what"):
   AI|bestshot/cover      the best shot of its set
   AI|bestshot/not-best   another shot of a set: the gallery's Suggested junk, reason "Not the best shot"
@@ -45,6 +51,7 @@ CLIP_LOW, CLIP_HIGH = 4, 251  # grey levels counted as crushed black / blown whi
 CLIP_MAX = 0.25     # more than a quarter of the frame clipped: badly exposed
 NEAR_MAX = intake.NEAR_MAX
 LAPLACIAN = (0, 1, 0, 1, -4, 1, 0, 1, 0)
+EYES_FLOOR = 0.5    # the eyes factor's lowest value: a frame with shut eyes needs twice the sharpness to win
 
 
 # ---------------------------------------------------------------- measures (Pillow, in memory)
@@ -75,18 +82,36 @@ def score_file(path):
         return None
 
 
-def rank_key(s):
-    """Higher is better: under CLIP_MAX first, then sharpness weighted by the unclipped share."""
+def rank_key(s, factor=1.0):
+    """Higher is better: under CLIP_MAX first, then sharpness weighted by the unclipped share (and the eyes
+    factor, 1.0 when eyes are not weighed)."""
     sharp, clipped = s
-    return (clipped <= CLIP_MAX, sharp * (1.0 - clipped))
+    return (clipped <= CLIP_MAX, sharp * (1.0 - clipped) * factor)
 
 
-def best(scores):
+def eye_factors(scores, eyes):
+    """Per-frame multipliers from eye-openness values (eyes.py), or None when eyes are not weighed: no values,
+    or a scored frame without one (no face found), or no positive value. Frames not scored get 1.0."""
+    if not eyes or len(eyes) != len(scores):
+        return None
+    vals = [e for s, e in zip(scores, eyes) if s is not None]
+    if not vals or any(e is None for e in vals):
+        return None
+    top = max(vals)
+    if top <= 0:
+        return None
+    return [1.0 if s is None else EYES_FLOOR + (1.0 - EYES_FLOOR) * max(0.0, e) / top
+            for s, e in zip(scores, eyes)]
+
+
+def best(scores, eyes=None):
     """Index of the best of a list of measure() results (None entries never win); None when none is scored.
+    eyes: optional eye-openness per frame, weighed only when every scored frame has one (eye_factors).
     A tie goes to the earlier one."""
+    f = eye_factors(scores, eyes) or [1.0] * len(scores)
     out = None
     for i, s in enumerate(scores):
-        if s is not None and (out is None or rank_key(s) > rank_key(scores[out])):
+        if s is not None and (out is None or rank_key(s, f[i]) > rank_key(scores[out], f[out])):
             out = i
     return out
 
@@ -160,19 +185,31 @@ def hands_off(it, protected=None):
 
 
 # ---------------------------------------------------------------- plan and write
-def plan(items, index=None, score=None, protected=None):
+def plan(items, index=None, score=None, protected=None, eyes=None):
     """({path: wanted AI|bestshot/ tag or None}, counts) for every item whose AI|bestshot/ tags must change.
-    Only items in a set are scored (opened)."""
+    Only items in a set are scored (opened). eyes: path -> eye-openness or None (eyes.scorer()); None leaves
+    eyes out (sharpness and exposure only)."""
     score = score or score_file
     want = {}
-    c = dict(sets=0, covers=0, not_best=0, owner=0, unscored=0, unchanged=0)
+    c = dict(sets=0, covers=0, not_best=0, owner=0, unscored=0, unchanged=0, eyes=0)
     for g in sets(items, index):
         scores = [score(items[n]["path"]) for n in g]
-        b = best(scores)
+        if sum(s is not None for s in scores) < 2 or eyes is None:
+            open_ = None
+        else:
+            open_ = []
+            for n, s in zip(g, scores):  # stop at the first scored frame without a face: eyes won't count
+                open_.append(eyes(items[n]["path"]) if s is not None else None)
+                if s is not None and open_[-1] is None:
+                    break
+            open_ += [None] * (len(g) - len(open_))
+        b = best(scores, open_)
         if b is None:
             c["unscored"] += len(g)
             continue
         c["sets"] += 1
+        if eye_factors(scores, open_):
+            c["eyes"] += 1
         for k, n in enumerate(g):
             it = items[n]
             if scores[k] is None:
@@ -230,6 +267,8 @@ def write(changes):
 def summary(c, written=None, dry_run=False):
     s = (f"best-shot: {c['sets']:,} sets, {c['covers']:,} covers, {c['not_best']:,} not the best shot; "
          f"{c['owner']:,} left alone (your decision), {c['unscored']:,} not readable")
+    if c.get("eyes"):
+        s += f"; {c['eyes']:,} sets weighed by open eyes"
     if dry_run:
         return s + f"; would change {written:,} sidecars (--dry-run: nothing written)"
     return s + f"; {written:,} sidecars changed"
@@ -253,7 +292,8 @@ def survey():
     import gallery
     items, _ = gallery.scan_library()
     index = intake.load(os.path.join(gallery.STATE, "index.json"), {}) or {}
-    return plan(items, index)
+    import eyes  # the YuNet face detector when installed; None keeps sharpness and exposure only
+    return plan(items, index, eyes=eyes.scorer(gallery.STATE))
 
 
 def main(argv=None):

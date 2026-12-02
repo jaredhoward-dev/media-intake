@@ -10,14 +10,15 @@ Two tools beside intake, both offline:
   trash from the local vision model `qwen3-vl:2b` (Ollama, Apache-2.0), as
   tags in the AI's own namespace.
 - `media_intake/captions.py` (`media-intake captions`, off by default): a
-  short description of each photo from the same local model, in the
-  sidecar, found by `search --text` ("Local captions" below).
+  short description of each photo or video from the same local model, in
+  the sidecar, found by `search --text` ("Local captions" below).
 
 Both run in the venv `bash setup.sh` builds (`<state>/venv`); the
 `media-intake` launcher starts them there. Run long jobs under your own memory
-cap if you like. Before `setup.sh` has built the venv, `media-intake index
---help` (and `search`, `similar`, `vlm-trash`) still prints the options, then
-one line saying the command needs the venv: `run bash setup.sh first`.
+cap if you like. `media-intake --help` marks both "(venv)". Before
+`setup.sh` has built the venv, `media-intake index --help` (and `search`,
+`similar`, `vlm-trash`, `captions`) still prints the options, then one line
+saying the command needs the venv: `run bash setup.sh first`.
 
 ## Privacy guarantees
 
@@ -38,7 +39,8 @@ one line saying the command needs the venv: `run bash setup.sh first`.
   (verdict, a reason from a fixed list, confidence) and writes only tags from
   that shape; free text from the model is discarded. The one exception is
   `media-intake captions`, which you run yourself: its one-sentence caption
-  goes in the photo's own sidecar ("Local captions"). Output is counts only.
+  goes in the photo's or video's own sidecar ("Local captions"). Output is
+  counts only.
 - **The text in photos is kept only for photos the scan flagged nothing in**,
   in `<state>/ocr-text.db` (0600); below, "Text in photos".
 - Frames sampled from videos go to a 0700 temp dir in `~/.cache/media-intake`
@@ -168,6 +170,13 @@ media-intake index --text      # read the words in library photos scanned before
   `search --text` (left out as it reads), and its row is dropped by the next
   `index --text` (counted as `pruned`), or at once by `erase`, `forget` and
   `trash`.
+  This goes by content, not by file: once content is trashed (its sha256 in
+  `trashed.json`), a library copy of the same bytes kept elsewhere never
+  matches `search --text` or the gallery's Text in photos either, by its text
+  or by its caption. That is on purpose, for privacy: what you threw away
+  does not come back through a search. Taking the file back out of the
+  desktop trash does not bring it back to these searches either:
+  `trashed.json` keeps its sha256.
   Videos have no text kept.
 - **Erase covers it.** `erase`, `forget`, `trash` and `sweep-erased --yes`
   delete the rows of what they remove (by sha256; sqlite's `secure_delete`
@@ -190,28 +199,43 @@ media-intake index --text      # read the words in library photos scanned before
   `unreadable`, `refused`. A photo it counts as sensitive was filed before the
   check that finds it; look at it yourself and `media-intake forget` it if it
   is private. Needs `tesseract`; a photo already kept is not read again.
-- The gallery's search box does not search the text yet (ROADMAP).
+- **In the gallery:** tick **Text in photos** under the search box. It runs
+  the same code as `search --text` (`media_intake/text_search.py`, in the
+  gallery's own process: stdlib only), so it lists the same files in the same
+  order, flagged, quarantined, erased and trashed content never among them
+  ([gallery.md](gallery.md)).
 
 ## Local captions
 
 Off by default: nothing runs it for you (not intake, the queue or `tag`).
 
 ```
-media-intake captions FILE...                  # these library photos
+media-intake captions FILE...                  # these library photos and videos
 media-intake captions --all --dry-run          # how many an overnight run would caption
-media-intake captions --all --inhibit          # every library photo, holding a sleep inhibitor
-media-intake search --text "bicycle"           # then find photos by their caption's words
+media-intake captions --all --inhibit          # every library photo and video, holding a sleep inhibitor
+media-intake search --text "bicycle"           # then find files by their caption's words
 ```
 
 Other options: `--redo` (caption again), `--host http://127.0.0.1:PORT`,
-`--allow-cpu`. Photos only; videos are not captioned yet (ROADMAP).
+`--allow-cpu`.
 
 - **Same model and client as `vlm-trash`** (`media_intake/captions.py` calls
   `vlm_trash.py`'s): `qwen3-vl:2b` pinned by its digest in
   `media_intake/pins.json`, Ollama on `127.0.0.1` only, no proxy, the same
   768 px in-memory JPEG, `temperature 0`, `num_ctx 8192`, the GPU check after
-  the first photo and `keep_alive 0` on the last request ("VLM trash opinion"
+  the first file and `keep_alive 0` on the last request ("VLM trash opinion"
   below).
+- **Videos** get one caption from a few sampled frames, the ones `vlm-trash`
+  judges: 3 frames from `scan_sensitive.video_frames` (ffmpeg, then GPU HEVC
+  decode through GStreamer, which reads the clip only through a link in a
+  private work folder, never a pipeline built from its file name), fewer for
+  a clip under about 4 s, each downscaled to the same 768 px in-memory JPEG
+  and deleted from the 0700 temp folder at once. All the frames go in one
+  request, in order, with a video prompt (the photo prompt's rules, for "one
+  short video"); the one caption goes in the video's sidecar in the same
+  fields. A video nothing decodes, or any frame that can't be read, gets no
+  caption (it is never captioned from nothing), counts as `undecodable` and
+  is tried again on the next run.
 - **Refused files are never opened or sent**, as for `vlm-trash`: anything
   under the state's `quarantine/` or `batches/`, anything the scan flagged,
   quarantined or erased (`label.refused()`), and anything outside the
@@ -223,8 +247,8 @@ Other options: `--redo` (caption again), `--host http://127.0.0.1:PORT`,
   `{"caption": "..."}`; the text is kept on one line, without control
   characters, at most 200 characters. Anything else (malformed, empty, a
   near-limit token count, a network error) writes nothing and counts as
-  `no-caption`; the next run tries that photo again.
-- **Where it is kept:** the photo's `<file>.<ext>.xmp` sidecar, in this
+  `no-caption`; the next run tries that file again.
+- **Where it is kept:** the photo's or video's `<file>.<ext>.xmp` sidecar, in this
   tool's own XMP namespace (`http://ns.media-intake.invalid/captions/1.0/`,
   prefix `mediaintake`): `XMP-mediaintake:Caption` and
   `XMP-mediaintake:CaptionModel` (the model's tag). No keyword is added and no
@@ -233,11 +257,12 @@ Other options: `--redo` (caption again), `--host http://127.0.0.1:PORT`,
   for each write. Sidecars are written under the library lock.
 - **Search.** `search --text` reads the captions of library files from their
   sidecars (stdlib XML, read-only) beside the text index; flagged content is
-  left out as for the text. No separate caption index exists: erase,
+  left out as for the text (trashed content too). The gallery's Text in
+  photos box searches them the same way. No separate caption index exists: erase,
   forget and trash delete a file's sidecar, and its caption with it.
 - **Resumable:** `<state>/captions-progress.json` (0600) records path,
   size+mtime and model digest (never a caption), saved with the sidecars every
-  25 photos; a photo is skipped when its record matches and its sidecar holds
+  25 files; a file is skipped when its record matches and its sidecar holds
   this model's caption, so a killed run loses at most 25 captions. Paths whose
   file is gone are dropped on each save; erase, forget, trash and
   sweep-erased drop their files' entries at once (`verify-gone` counts any
@@ -434,7 +459,8 @@ and `search --text` over captions need no exiftool; the cases that write
 sidecars do. `-p test_ocr_index.py` covers the text index: what the scan keeps (a fake
 `tesseract` and a stub detector), `search --text`, `index --text`, and erase,
 trash and verify-gone; the real `tesseract` case skips when it isn't
-installed. `-p test_calibrate.py` checks `media-intake calibrate`'s precision, recall and threshold
+installed. `-p test_gallery_text_search.py` covers `text_search.find` (what both
+`search --text` and the gallery's Text in photos run) and the gallery's use of it. `-p test_calibrate.py` checks `media-intake calibrate`'s precision, recall and threshold
 sweep on fake scores ([configuration.md](configuration.md), "Calibrating label thresholds").
 
 ## Unverified

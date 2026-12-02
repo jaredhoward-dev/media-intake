@@ -141,7 +141,13 @@ close the PR.
   burst stacks: the cover and its count badge, X and `x` to open and close
   with focus back on the cover, a closed stack's selection and Keep acting on
   the cover only, the large view stepping over hidden shots, and a near-copy
-  from the same second never stacked. `test_browser_gallery_select_all.py`
+  from the same second never stacked. `test_browser_gallery_live.py` runs
+  Live Photos: one tile per pair, Trash and Erase on it with the line that
+  its video goes too, Play Live fetching the MOV, and (the MOV moved out of
+  the library) the guard's refusal in the dialog with no job started.
+  `test_browser_gallery_map.py` runs the Map: dots, a dot's items with a
+  chip, back to the library, and nothing fetched off 127.0.0.1.
+  `test_browser_gallery_select_all.py`
   runs Select all: the button, Ctrl+A and Cmd+A, a closed stack adding its
   cover only, a filter respected, Ctrl+A in a text field left alone, Esc
   clearing, Trash and Erase keeping their confirmations, and a paged grid
@@ -150,7 +156,11 @@ close the PR.
   no drag by touch, the bottom edge loading the next page) and Suggested
   junk's bulk marks (Shift-click and Shift+T / Shift+K ranges, a drag from a
   mark, Mark all shown as Trash, Clear marks, Apply still asking, marks kept
-  across views, the unload question, K / T in the large view marking). `test_browser_gallery_dialogs.py` fails on any native `alert`, `confirm` or
+  across views, the unload question, K / T in the large view marking).
+  `test_browser_gallery_keyboard.py` runs the grid's one keyboard model in
+  Library and Suggested junk: one Tab stop, the arrows (Up / Down by row,
+  across a month heading), Home and End, Enter and Space, and focus kept
+  through a reload of the grid and a tile leaving. `test_browser_gallery_dialogs.py` fails on any native `alert`, `confirm` or
   `prompt` and runs the in-page ones: the tag field's suggestions and its
   refusal of the tools' namespaces, focus kept in a dialog and given back on
   Esc, an error message staying until dismissed (Playwright's clock, no sleep),

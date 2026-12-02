@@ -601,7 +601,7 @@ class Queue(unittest.TestCase):
                          ["waiting", "waiting", "failed", "needs your review", "done", "done"])
         r = m["sources"][3]
         self.assertEqual(sorted(r), ["bytes", "changed", "chunks", "chunks_done", "chunks_total", "files", "in_review",
-                                     "kind", "label", "offloaded", "quarantined", "root", "state"])
+                                     "kind", "label", "offloaded", "quarantined", "root", "skipped", "state"])
         self.assertEqual((r["files"], r["quarantined"], r["in_review"], r["changed"]),
                          (2, 4, 2, "2026-01-05T09:00:00"))
         self.assertEqual(r["chunks"], [dict(chunk=1, batch="b-review-1", files=2, done=True, quarantine=3,

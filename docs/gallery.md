@@ -42,19 +42,20 @@ without one" (`/api/facets` gives `drive`, the mount or null).
 
 - **Left sidebar** (its own scroll; the menu button collapses it to an icon
   rail, remembered per browser; at phone width it is a rail by default and
-  opens as a drawer): the views with counts (Library, Suggested junk, any
-  plugin tab; quick views **Favorites** (below), **Added in the last 30
+  opens as a drawer): the views with counts (Library, Suggested junk,
+  **Free up space** (below), any plugin tab; quick views **Favorites** (below), **Added in the last 30
   days** = filed into the library in the last 30 days, by the file's inode
   change time, Possible child = `Review|child-in-shot`,
-  Untagged, **Dates to check** (below); then **Events** with counts, the eight largest and "All N events";
-  then **Places** (below); then, only once people and pets recognition has a store, **People & Pets**:
+  Untagged, **Dates to check** (below), **On this day** (below); then **Events** with counts, the eight largest and "All N events";
+  then **Albums** with counts ("Albums", below);
+  then **Places** with the **Map** at its top (below); then, only once people and pets recognition has a store, **People & Pets**:
   each person and pet you named with the number of items tagged with the
   name and a pencil for its name menu, and **Name faces & pets** with "N to
   do", the clusters still to name plus the suggestions waiting, below),
-  the search box (a one-line hint when semantic search is off, the
-  full reason under "why"), then the filters as collapsible sections with
+  the search box with its **Text in photos** box under it (a one-line
+  hint when semantic search is off, the full reason under "why"), then the filters as collapsible sections with
   counts (open / closed remembered per section) and "Clear filters (N)",
-  and at its foot **Keyboard shortcuts**, the `?` list below (left out on a
+  and at its foot **Backup** (below, "Backup") and **Keyboard shortcuts**, the `?` list below (left out on a
   touch screen with no keyboard). A rule above each heading (Quick views,
   Events) and a heavier one above the search box set the views apart from
   search and filters.
@@ -122,6 +123,23 @@ without one" (`/api/facets` gives `drive`, the mount or null).
   rows, the size slider, a chip's ×, the tile checkbox (a 22 px box in a 44 px
   hit area), the ×N button and text links (a larger hit area around them).
   The selection bar's **Erase** sits apart from Keep and Trash.
+- **Phone layout** (760 px or narrower): a tile is at least 106 px wide
+  whatever the size slider says (two columns on a 360 to 390 px phone), so
+  its corner taps (the checkbox top left, ×N top right, the star and Share
+  bottom right, 44 px each) stay 8 px clear of its centre: a
+  tap at the centre opens the large view and never ticks the tile, and the
+  checkbox's corner still ticks it. (The photo also has a click listener of
+  its own, a hedge against touch adjustment moving a centre tap onto the
+  checkbox; the 106 px minimum is what the tests check.) The
+  month heading sticks under the header and sits above the checkboxes of the
+  tiles scrolling beneath it (each tile is its own stacking context).
+  Suggested junk shows two columns, Keep and Trash inside each tile.
+- **Live Photos**: one tile per pair, the still's, with a **Live** badge
+  beside the checkbox; Trash, Erase, Share and Keep on it take the MOV too
+  (below, "Live Photos"). Trash or Erase of one half alone (only possible
+  when the gallery doesn't know the pair) is refused, naming the other half
+  ([intake.md](intake.md), "Live Photos"); the refusal shows in the confirm dialog once
+  its button is pressed (`tests/browser/test_browser_gallery_live.py`).
 - **Selection bar**: **Keep**, **Trash**, **Erase**, **More…** and **Clear**
   (Esc) on one row, down to a 360 px phone, with the count beside them or on a
   line above when there is no room. A narrow bar drops the key hints, and a
@@ -202,7 +220,17 @@ works without it).
 opens the list of every key the page handles; Esc, `?` or a click outside
 closes it, and no other key acts while it is open.
 
-- **Grid**: Enter opens the focused tile; Space ticks it (Shift+Space the
+- **Grid** (Library and Suggested junk alike): the grid is one Tab stop; Tab
+  lands on the tile focused last (the first, the first time) and the next Tab
+  leaves the grid. On a tile, ← / → move focus to the previous / next tile
+  shown (across rows and month headings; a closed burst's hidden shots are
+  skipped), ↑ / ↓ to the nearest tile in the row above / below, Home / End
+  to the first / last tile loaded (more load as focus nears the end). The
+  tile's own buttons (checkbox, star, Share, a Suggested junk tile's Keep and
+  Trash) are no Tab stops: the keys below do what they do. The focused tile
+  stays focused as more pages load, when the grid is drawn again, and when
+  tiles leave after a Trash (focus goes to the tile now in its place).
+  Enter opens the focused tile; Space ticks it (Shift+Space the
   range from the last one); Shift-click a range, Ctrl-click one tile; a mouse
   drag selects every tile its rectangle touches (Shift / Ctrl adds; Esc while
   dragging puts the selection back); Ctrl+A / Cmd+A selects every tile shown;
@@ -222,7 +250,9 @@ closes it, and no other key acts while it is open.
   (K keeps and goes to the next, T goes to the next once its Trash has run;
   in Suggested junk K / T mark and go to the next), F favorite / unfavorite,
   R / Shift+R rotate, Esc closes.
-- **Suggested junk**: arrows (and J) move the outline, K / T mark it (as its
+- **Suggested junk**: the outline is the focused tile: the arrows move it as
+  in the grid (and J to the next; with focus elsewhere on the page, the arrows
+  and J still move it, and focus stays where it was), K / T mark it (as its
   Keep and Trash buttons do; with no outline yet, the tile under the pointer,
   or the first tile is outlined and the page says so), Shift+K / Shift+T mark
   the range from the last tile given that mark, Enter opens it. Entering the
@@ -302,7 +332,11 @@ page's own handlers and fails when the list leaves one out.
   one that is a favorite or kept by then (starred or kept since the mark, on
   this page, another one or in digiKam) is skipped, never trashed, and the
   message says "Skipped N: favorite/kept." (the reply's `trashed` lists the
-  ids the Trash job got). Plain **Trash** on a favorite stays allowed: you
+  ids the Trash job got). A Live Photo is skipped whole when either half is
+  a favorite or kept (its short video starred in digiKam, say). A Trash that
+  would be refused (not a library file, half a Live Photo the gallery
+  doesn't know as a pair) is refused before Keep writes anything, so Apply
+  never keeps some and then stops. Plain **Trash** on a favorite stays allowed: you
   ask for it item by item, and its confirm shows what goes.
 - **Favorites**: below ("Favorites").
 - **Events**: every event in the library, from the sidecars' `Event|<slug>`
@@ -383,15 +417,104 @@ page's own handlers and fails when the list leaves one out.
   item's point, and an item without GPS can show a **Probably at …**
   suggestion to answer Yes or No. The page never gets a coordinate: see
   [places.md](places.md), "In the gallery".
+- **Map** (first under Places): where your photos and videos were taken,
+  drawn on a plain SVG with **no map tiles**: nothing is fetched from any
+  server, online or offline, and no tile set is downloaded. `GET /api/map`
+  (`media_intake/map_view.py`) projects the GPS points the gallery already
+  reads from the sidecars (Web Mercator, fitted to the points' bounds; a
+  set either side of the 180th meridian is drawn across it, not round the
+  world), groups them into 40-unit squares of the 1000 x 600 drawing, and
+  sends each group as a dot sized by its count, a latitude / longitude
+  graticule at a round step (at most six lines each way, labelled), and your
+  named places inside the frame as labelled pins. The heading says how many
+  items have a location and how many without one aren't shown. Only live
+  items are drawn: flagged, quarantined and erased files are never in the
+  gallery, and trashed or gone ones drop out like everywhere else. A click
+  (or Enter / Space on a focused dot) opens the grid on that dot's square:
+  the `bbox=<south>,<west>,<north>,<east>` filter (degrees, edges included;
+  west greater than east crosses the 180th meridian), shown as a **Map**
+  chip you can clear and combined with every other filter in `App.matches`.
+  While it is open the title and sidebar highlight say **Map**; another
+  sidebar entry (Library, Suggested junk, a quick view) clears it.
+  What the page gets is screen positions, counts, the squares' boxes
+  (rounded outward to 5 decimals, so a box holds every point its dot drew)
+  and the graticule labels; never an item's or a place's own coordinates,
+  its path, or which items a dot holds. Names go on the map as text, never
+  markup.
 - **Plugin tabs**: any view a plugin adds through `gallery_views()`, with its
   routes under `/plugin/<id>/` ([plugins.md](plugins.md)).
 
+- **On this day**: the photos and videos taken on today's date in past
+  years, under a heading per year, newest first (`day=today` on
+  `/api/list`, or `day=YYYY-MM-DD` to stand on another date; the sidebar
+  count is today's, and follows the date when the page stays open past
+  midnight: the page re-reads the counts within a minute of the local date
+  changing). It filters through the same `App.matches` as every
+  other view, so flagged, quarantined, erased, trashed and gone items are
+  hidden the same way, and it combines with the filters and search. The date
+  is the one the gallery shows for each item (below): a sidecar date, as
+  fix-dates or Fix date leaves it, wins over the file name. Rules, in
+  `media_intake/on_this_day.py`: "today" is the local date of the machine
+  the gallery runs on, and an item's date is its wall-clock time as taken
+  (no time-zone conversion); this year's items are left out; a Feb 29 item
+  shows on Feb 29 in a leap year and on Feb 28 in other years. A file dated
+  only by a `YYYY-MM` folder gets the 1st of the month (below), so it shows
+  on the 1st.
 - **Burst stacks** (Library and the filtered timeline): below.
 
 Dates come from the sidecar's `XMP-exif:DateTimeOriginal`, else the file
 name, else the `YYYY-MM` folder (with the file's own time when it agrees),
 else the file time. Project and source fall back to where the file sits
 (`intake.infer`) when the sidecar has none.
+
+## Albums
+
+An album is a hand-picked collection that can cross dates and events: a
+holiday's best shots from three events, the photos for one person's
+birthday card. It is stored the way events and places are, as an
+`Album|<name>` tag in each member's XMP sidecar (`HierarchicalSubject`, with
+the name as its `dc:Subject` leaf), never in the photo and never in a state
+file (`media_intake/albums.py`). So an album survives a re-index, travels
+with the sidecars in a backup, and shows in digiKam as a keyword; an item
+that is trashed, erased or forgotten leaves every album with its sidecar,
+and an album whose last item went is no longer listed.
+
+- **The list**: the sidebar's **Albums** section, every album some listed
+  item is in with its count (`/api/facets` `facets.album`); an item in two
+  albums counts in both. A click shows that album (`?album=<name>`; the
+  album's name is the view's title) and a bar with **Rename…**, **Merge
+  into…** and **Share album**.
+- **Add to album…** (More… on a selection, `POST /api/album/add`,
+  `{"ids": [...], "album": name}`): a new album or one you have (the field
+  suggests them). A name is 1-58 visible characters on one line, runs of
+  spaces kept as one, without `|` and not starting with `-`. A name that
+  looks like an album you have (the same but for case, width, spacing, or a
+  dash or underscore for a space) joins that album instead of making a
+  second one that looks the same. Items already in it are not written again.
+- **Remove from album** (More… on a selection, shown only in an album's
+  view; `POST /api/album/remove`, `{"ids": [...], "album": name}`): only that
+  `Album|` tag goes; the files, their events and every other tag stay.
+- **Rename…** (`POST /api/album/rename`, `{"from": name, "to": name}`): every
+  sidecar with `Album|old` gets `Album|new`. Refused when the new name looks
+  like another album (joining one is a merge); a change of case or spacing of
+  its own name is allowed.
+- **Merge into…** (`POST /api/album/merge`, `{"from": [names], "into":
+  name}`): every item of the merged albums moves into an album that exists,
+  and they are gone afterwards. An item already in both is written once.
+- **Share album** (`POST /api/album/share`, `{"album": name}`): share-safe
+  copies of every item in the album in one new folder, the same job, checks
+  and folder as **Share** on a selection ("Share", below): all metadata and
+  GPS stripped, originals and sidecars only read. Like Share, two items with
+  the same file name are refused, and an album of more than 5000 items is
+  shared in parts (select them).
+
+Add, Remove, Rename and Merge run under the library lock and offer **Undo**
+(only `Album|` tags are written back). `Album|` is a tool namespace: "+ tag"
+refuses it, and it is not listed under My tags.
+`tests/browser/test_browser_gallery_albums.py` drives these in Chromium: add
+(a look-alike name joining), the list and counts, the album view, Remove,
+Rename (a look-alike refused), Merge, Undo of an add, Share album, and an
+album leaving the list once its items are trashed.
 
 ## Burst stacks
 
@@ -436,6 +559,51 @@ with a **more** link ("Layout" above).
   since their order is not time. A burst's shots sit together at the place
   of the newest one: the cover first, the others in time order.
 
+## Live Photos
+
+An iPhone Live Photo (a still and its short MOV, [intake.md](intake.md),
+"Live Photos") shows as **one tile**: the still, with a small **Live** badge
+beside the checkbox. Its MOV is never a tile of its own while the still is in
+the library.
+
+- **Where the pair comes from**: the `live_pair` each batch's `plan.json`
+  records, read by `live_photos.library_groups` through the same records the
+  deletion guard reads (`live_photos.partners`: a filed file by `dst`, one
+  released from quarantine or review by `lib_dst`). `refile` rekeys those
+  records, so a pair survives filing and re-filing; `index.json` doesn't
+  carry the pair. A file with no plan entry (imported some other way) is
+  never paired. A MOV shared by a HEIC and its JPG export pairs all three:
+  both stills show the badge and either one takes the other two along.
+- **Counts count a pair once**: the grid's total, the sidebar's counts
+  (Photos counts the still, Videos never counts the MOV), the selection,
+  Select all and the Trash, Erase and Share confirmations ("Trash 1 file?"
+  with the line "It is a Live Photo: its short video goes with it.") and
+  the messages after them. The job's own log (`trash`, `forget`,
+  `share-copy` output) counts files, so a pair is two there.
+- **Actions**: Trash, Erase, Share and Keep on the still's tile (one, a
+  selection, Select all or Suggested junk's Apply) add the MOV on the server
+  (`App.with_live`), so the deletion guard never refuses a normal selection.
+  A MOV already gone from disk isn't added. Tags, Rotate, Set event,
+  Favorite, Fix date and albums act on the still only.
+- **The MOV is hidden, not a closed stack**: a burst stack can be opened and
+  acts on its cover only; a Live Photo can't be opened into two tiles and
+  acts on both halves. So the server drops the MOV from every listing
+  (search, Find similar, Free up space and the filters too): a filter or
+  search that matches only the MOV (Videos, its file name) lists nothing for
+  the pair. If the still leaves the library (trashed alone from the
+  terminal with `--split-live-photo`), the MOV is a plain video tile again.
+- **The large view** shows the still with a **Play Live** button (bottom
+  left): it plays the MOV over the still, muted, once, then the still is
+  back; pressing it again stops it. Space does the same, and pressing and
+  holding the still plays it while held (a phone's long press). A MOV the
+  browser can't preview gets no button.
+- **DOM hooks** (for the browser tests): the tile has `data-live="1"` and a
+  `span.live` badge ("Live"); `/api/list` and `/api/matching` rows carry
+  `lp: true`; `/api/item/<id>` carries `live: {id, src, name}` (the MOV), else
+  `null`; the large view's button is `#vlive` (`data-live` the MOV's id,
+  `aria-pressed` true while it plays), the playing clip `#media>video.livev`;
+  the confirmations' line is `p.livenote`.
+
 ### Best shot
 
 `media-intake best-shot` (`media_intake/best_shot.py`; `--dry-run` counts
@@ -461,7 +629,26 @@ filter lists the reason), for you to Keep or Trash. `suggest-trash` lists
 them by the same rule. The cover leads its burst stack. Your decisions win: a shot you kept, trashed, starred or gave a pick
 label, one with a person or pet you named, one used in a post or in a
 protected project gets no tag (it still counts when choosing the best).
-Eyes open is not measured yet (a later step, with the face detector).
+
+**Eyes open** (`media_intake/eyes.py`) counts only when `bash setup.sh
+--recognition` installed the YuNet face detector `media-intake people`
+uses (no other model, nothing downloaded; a missing model, a wrong
+checksum or no OpenCV means sharpness and exposure only, as above). YuNet
+marks each face's two eye centres; the signal is the contrast (grey
+standard deviation) of a small patch around each eye, divided by the
+contrast of the whole face, since an open eye puts dark iris beside white
+sclera and a shut lid is mostly skin. A frame takes its lowest face, so one
+person blinking spoils a group shot. It is weighed only when every readable
+shot of the set has a face: each shot's value is divided by the set's
+highest, and its sharpness is multiplied by 0.5 plus half that share (the
+most open-eyed shot keeps its full score; one with shut eyes needs about
+twice the sharpness to win). Exposure still comes first. The run's summary
+says how many sets were weighed by open eyes.
+
+It is a heuristic, not a blink detector: glasses with glare, shadow over the
+eyes, squinting or laughing, eyes looking down, faces in profile or under
+48 px, and heavy eye make-up can move it the wrong way, and it only compares
+shots of one set with each other. Your Keep or Trash on any shot still wins.
 
 ## Favorites
 
@@ -540,7 +727,19 @@ the gallery reads that store and never creates one. Words:
   with the number of library items whose sidecar has its tag
   (`People|<Name>` or `Pets|<Name>`). A click shows those items, by the tag
   (`who=People|<Name>` on `/api/list`), with the name as the title. A
-  suggestion never counts or shows there. Beside each name a pencil (shown on
+  suggestion never counts or shows there. Spellings of one name that differ
+  only in case, width, spacing or a dash ("Rex" and "rex" in an older store)
+  are one entry, shown as in **Named** below (the spelling most of its
+  clusters carry; on a tie, the capitalised one), with their files (a file
+  with both tags once), clusters and suggestions together and "also written
+  rex" in its tooltip (`alias` in `/api/facets`' `rec` kind); its click shows
+  the files of every spelling (`who=` matches the tag by the same key), and
+  its name menu adds **Merge rex into Rex…**, whose dialog gives rex's own
+  cluster count (`spell` in the same kind: each other spelling's own clusters
+  and suggestions). Files are counted per name, every spelling together, so
+  where a dialog or the name's bar speaks for one spelling (a `who=` link to
+  rex, say) it says "(all spellings of the name together)" after the file
+  count. Beside each name a pencil (shown on
   hover or focus, always on a touch screen or phone, 44 px there) opens the
   **name menu** (below). Until a name or a pencil is first used (or **Got
   it**), a one-line hint under the heading says "Click a name to see its
@@ -699,7 +898,8 @@ the gallery reads that store and never creates one. Words:
 ## Filters (all combinable)
 
 Project, Source, Event, Place (the city: a `Place|` tag with a comma), My place
-(`myplace=<id>`: one of your named places, from the Places list), year or month, Looks like (any `Label|*`), my
+(`myplace=<id>`: one of your named places, from the Places list), Map area (`bbox=s,w,n,e`: a dot on the Map,
+only items with GPS inside the box; a malformed box matches nothing), year or month, Looks like (any `Label|*`), my
 tags, Flags (Tagged as junk = `Review|maybe-trash`, Possible child =
 `Review|child-in-shot`, Untagged = `Review|untagged-*` or no tags, Favorite =
 `xmp:Rating` >= 5), Junk check
@@ -745,6 +945,17 @@ media-intake venv). When the venv, the embeddings or the text model are
 missing, the page says why and falls back to matching tags, file names and
 folders. **Find similar** on any item runs `semantic.py similar`. Both need
 `media-intake index` to have run ([search.md](search.md)).
+
+Tick **Text in photos** under the search box to search the words in photos
+and their local captions instead: the same code as `media-intake search
+--text` (`text_search.py`, run in the gallery's own process; no venv, no model,
+no search index), the same matches in the same order, best first under "Best
+matches first", with a "Text in photos: ..." chip and note. Content flagged,
+quarantined, erased or trashed never matches, by its text or its caption; the
+other filters still apply. It needs the text index (`media-intake scan` keeps
+it, `media-intake index --text` fills in older photos) or captions
+(`media-intake captions`); an unreadable text index says so in the note
+instead of showing nothing. Unticked, the same words are a semantic search again.
 
 ## Actions (one item, or a selection)
 
@@ -831,7 +1042,8 @@ a scroll and a selection.
 ### Undo
 
 The message after **Keep**, **Favorite** / **Unfavorite**, a tag of yours
-added or removed (bar or large view), **Rotate**, **Set event** and **Fix
+added or removed (bar or large view), **Rotate**, **Set event**, the album
+actions (Add to album, Remove from album, Rename, Merge) and **Fix
 date** (Dates to check, above: undone through fix-dates' own record) has an
 **Undo** button (or Ctrl+Z / Cmd+Z
 while it shows). Trash, Erase and Share never offer it: a deleted
@@ -1033,6 +1245,19 @@ versions wrote), and `verify-gone` reports any one still there as STILL
 PRESENT. Previews of formats a browser can't show are made in memory, never on
 disk. Safe to delete the whole folder at any time; it rebuilds.
 
+RAW photos (DNG, GoPro GPR) are drawn from the preview JPEG the file already
+embeds (`raw_preview.py`): exiftool reads `PreviewImage`, `JpgFromRaw` and
+`OtherImage` in one run (an argument list, never a shell string), the largest
+valid JPEG is turned upright by the RAW's own orientation, scaled to at most
+1600 px and cached, without its metadata, as
+`~/.cache/media-intake/thumbs/<sha256>-raw.jpg` (file 0600). The thumbnail and
+the large view's preview are made from that file. The sensor data is never
+decoded and the original is only read. Like the thumbnails it is keyed by
+content, so `trash`, `forget` and `erase` delete it, `verify-gone` reports it
+and `prune-cache` removes it once no library copy has that content. Without
+exiftool, or with no JPEG embedded, a RAW file shows what Pillow or ffmpeg can
+make of it, or the placeholder.
+
 ### Pruning the cache
 
 Rotating keeps the old turn, so a photo can hold up to four thumbnails plus
@@ -1045,7 +1270,7 @@ their size); `media-intake prune-cache` deletes:
   served now;
 - a `<sha256>-r<turn>.jpg` when no library copy of that content shows that
   turn (the sidecar's orientation on top of the file's own, as above);
-- every thumbnail, `proxies/<sha256>.mp4` and `proxies/<sha256>.failed` (the
+- every thumbnail, RAW preview (`<sha256>-raw.jpg`), `proxies/<sha256>.mp4` and `proxies/<sha256>.failed` (the
   record that no proxy could be made) of content no longer in the library. A
   proxy or record of content still there is kept.
 
@@ -1058,7 +1283,7 @@ a file can't be read, what the library holds is unknown: only the legacy
 thumbnails go, and the summary says why.
 
 Only names the gallery writes are touched (`<sha256>.jpg`,
-`<sha256>-r<0|90|180|270>.jpg`, `<sha256>.mp4`, `<sha256>.failed`), and only
+`<sha256>-r<0|90|180|270>.jpg`, `<sha256>-raw.jpg`, `<sha256>.mp4`, `<sha256>.failed`), and only
 regular files: a symlink under one of those names is never followed or
 removed (the summary counts it), and a folder in the cache path that is a symlink is not entered.
 Temporary files and the proxy work folders (`proxies/.work-*`) are left alone
@@ -1097,7 +1322,47 @@ added up. Each list shows the 10 largest; `--top N` changes that (`--top 0`
 lists every one) and `--json` prints one object for scripts. Paths under your
 home folder show as `~/...`. Acting on it is up to you: the gallery's
 Suggested junk view, `trash FILE... --yes`, `purge-review`, `prune-cache`.
-Links from the report into the gallery are not done yet (ROADMAP).
+
+The gallery's **Free up space** page (sidebar, after Suggested junk; `GET
+/api/space`) shows the same report, made by the same functions in
+`space.py` over the gallery's own items (so never a flagged, erased or
+held file, nor one trashed while the page was open). It changes nothing:
+each section says how much it holds or would free and opens the files where
+you act on them with the usual Keep, Trash and Erase (each asking as always):
+
+- **Largest videos**, **Exact copies** and **Near-copies kept in the
+  library**: a button lists the section in the grid, largest first (copies
+  set by set, side by side), with a **Free up space** filter chip; clearing
+  it (×, or Clear filters) goes back to the library, and so does leaving it
+  for another sidebar entry (Library, Suggested junk or a quick view): the
+  list's title and sidebar highlight stay **Free up space** while it is
+  open. The other filters, Select all and a word search narrow it as
+  anywhere; with **Text in photos** ticked the search narrows it by the
+  words in the photos and their captions, as the chip says. A copy set with one
+  file left is no longer listed. The lists are those of the last time the
+  page was opened: open it again to measure anew.
+- **Suggested junk**: a button opens that view at its default Junk score.
+- **Review folders** and **Gallery cache** are not in the library, so they
+  have no list: the page shows the `purge-review BATCH --yes` and
+  `prune-cache` commands to run in a terminal.
+
+### Backup
+
+**Backup** at the sidebar's foot (above Keyboard shortcuts) opens a small
+panel, read when you open it (`GET /api/backup`, `media_intake/backup_health.py`):
+per drive `backup` has copied to, newest first, when it last ran, the drive's
+mount name, and how many library files are not on it yet (new since, plus
+"changed since": files whose size or time differs from the copy's record),
+each with its exact `media-intake backup <mount>` command and a Copy button.
+With no backup yet it says so and gives the command with a
+`/run/media/$USER/<label>` placeholder. A record it can't read is named with
+why, and the rest still shows. The count beside **Backup** is the last
+drive's "not on it yet", shown once the panel has been opened: that number
+needs the library listed as `backup` lists it (new files are the ones the
+record doesn't name), so the page doesn't pay for it at load. It is read-only: it reads the records on the laptop
+and lists the library, never writes, mounts or probes a drive, so it can't see
+a copy that went bad on the drive (`backup --verify` does). Details:
+[backup.md](backup.md), "Backup health".
 
 ## Video proxies (HEVC in the browser)
 
@@ -1209,7 +1474,11 @@ only, every byte of HTML/CSS/JS inline (no CDN, fonts or scripts), bound to
 127.0.0.1 on a random port, a random token swapped for an HttpOnly
 SameSite=Strict cookie, a Host check against DNS rebinding, a CSRF value and
 an Origin check on every POST, `no-store` and a strict CSP on every response,
-media by opaque id only (never a path), Range requests for video. Plugin
+media by opaque id only (never a path), Range requests for video. The Map
+draws its own SVG and fetches no tiles: the CSP's `default-src 'none'` with
+`img-src`, `media-src` and `connect-src 'self'` would block any other
+server anyway, and `tests/test_map_view.py` checks the page names no
+external URL or tile template. Plugin
 routes run only after the same token, Host, Origin and CSRF checks. Face and
 pet crops (`/r/<id>`) follow the same rules and the ones under "People and
 pets" above.
@@ -1225,6 +1494,15 @@ items and making 240 thumbnails (about 20 ms each for a 1600 x 1200 JPEG). A
 cold read from disk will be slower.
 
 ## Test
+
+`python3 -I -m unittest discover -s tests -p test_map_view.py`: the Map's projection (round trip, fit
+inside the padding, one point centred, the 180th meridian), clusters and their boxes (each box holds
+exactly its dot's points, across 180 too, never a point's own coordinate), the `bbox` parser and test,
+the graticule's step and labels, `App.map_data` and `App.matches` on synthetic items (gone and
+GPS-less items left out, `bbox` narrowing with another filter), the CSP, and a page with no external URL
+or tile template. `tests/browser/test_browser_gallery_map.py` runs it in Chromium: a dot per cluster of
+items with GPS and the count without, a dot (click or Enter) opening the grid on its items with a Map chip
+and title, the chip or Library going back, and no request leaving 127.0.0.1.
 
 `python3 -I -m unittest discover -s tests -p test_gallery_people.py`: People & Pets on a
 synthetic recognition store built through recog's API with a mock detector
@@ -1281,6 +1559,21 @@ look-alike, and an unreadable `event-names.json` never overwritten (409).
 and the job status mocked: the argument list, a folder outside or nested
 under `--share-out`, `..` in it, a running job, and no `xdg-open`.
 
+`tests/test_on_this_day.py`: On this day's rules (past years only, Feb 29 on Feb 28 of a year without one,
+the local date), the `day=` filter in `App.matches`, and a real server: `/api/list?day=YYYY-MM-DD` newest year
+first, a sidecar date winning over the file name, an erased file hidden, a bad `day` matching nothing, and the
+sidebar count (`/api/facets` `counts.day`). `tests/browser/test_browser_gallery_onthisday.py`: the sidebar
+entry's count, the view's title, a heading per year, and back to Library.
+
+`tests/test_gallery_space.py`: Free up space in the gallery, in-process (no server) on a synthetic
+library: the page's sections and sizes agree with `space --json`, each section's grid list (largest first,
+copies set by set), a flagged file in none of them, a trashed file leaving its list and a copy set with one
+file left dropped, the space filter combined with Kind, an unknown section listing nothing, and the page
+changing no file.
+`tests/browser/test_browser_gallery_space.py` runs the page in Chromium: every section with its size, each
+list opening the grid with its chip in size order, the chip (or Clear filters) going back to Library,
+Library or Suggested junk in the sidebar leaving the list without its filter, Suggested junk's button, the commands and no button for review folders and the cache, and no POST.
+
 `tests/test_gallery_dates.py`: Dates to check over the real check-dates' report (the sidebar count, the
 groups in order, each tile's suggestion, `dates=<kind>`), Fix date by the suggestion, a set date and a shift
 writing only the sidecar (the originals' sha256 unchanged), its refusals (a bad date or amount, an impossible
@@ -1289,6 +1582,13 @@ gallery fix undone by `fix-dates --undo`, and no report yet. `tests/browser/test
 runs the same in Chromium: the sidebar entry, the groups and flags, Fix date only in this view, the
 suggestion and a typed date (a bad one refused in the dialog), Undo, a file name holding HTML shown as text,
 and at phone width no sideways scroll in the view or the dialog.
+
+`tests/test_gallery_text_search.py`: Text in photos (`App.text_hits`, in a child Python, no server) lists
+search --text's matches in its order, ranked, with Select all N matching taking the same items; never an erased or
+trashed photo, by its text or its caption, nor an item gone since the start; other filters still apply; an
+unreadable text index says so; and `search --text --format machine` prints the same lines as before.
+`tests/browser/test_browser_gallery_text_search.py` ticks the box in Chromium: the three matches best first, the
+chip, and unticked a plain search again.
 
 `tests/test_gallery_undo.py`: Undo of Keep (every tag and leaf it removed back,
 a file that had no sidecar), Favorite and Unfavorite (each rating back: four
@@ -1313,6 +1613,16 @@ every key the handlers check, Undo of Rotate, Keep (Ctrl+Z), Set event and a
 tag added in the large view restoring the sidecars, Undo refused after the
 item changed, and none after Trash, Erase or a Share.
 
+`tests/test_gallery_live.py`: Live Photo pairs from `plan.json`
+(`live_photos.library_groups`: a pair, a half alone, a HEIC and its JPG
+export sharing the MOV, a released file by `lib_dst` through a symlinked
+root, a broken plan), one tile with `lp` and the MOV out of the listing,
+the Videos filter, a search and the sidebar counts, the MOV back as a plain
+tile once its still is gone, Play Live's `live_detail`, and Trash, Erase,
+Share and Keep of the still taking the MOV (a MOV already gone not added)
+with the pair counted once. `tests/test_gallery_decide_live.py`: Suggested junk's Apply taking a still's
+MOV, skipping a pair whose MOV is kept or a favorite, refusing before Keep writes anything; the gallery's
+refusal words (the other half outside the library); Text in photos narrowing a Free up space list.
 `tests/test_gallery_bursts.py`: which files stack (planned shots in time
 order, a camera burst id over the clock, a near-copy of the same second, a
 copy from another device, an unplanned file without a marker and a video
@@ -1337,6 +1647,14 @@ Mark all shown as Trash, Clear marks asking, Apply still asking with thumbnails
 and names, marks surviving another view, the page asking before unload, focus
 on the first tile on entering, K / T with no outline, and the large view's K /
 T marking and stepping on).
+`tests/browser/test_browser_gallery_keyboard.py`: the grid's one keyboard
+model, in Library and Suggested junk: one Tab stop (no button on a tile is
+one), ← / → and ↑ / ↓ by row across a month heading, Home / End, Enter and
+Space as before, focus and the stop kept through a reload of the grid, a
+focused tile leaving (and a dialog closing after it left), and Suggested
+junk's outline being the focused tile (K and J moving both on; with focus
+elsewhere, the arrows moving the outline only). `tests/test_gallery_keyboard.py`
+reads the same from the page's code and checks the page's script parses.
 `tests/browser/test_browser_gallery_bursts.py` does it on the page: the
 cover, badge and X, `x` and `X` with focus back on the cover, a near-copy
 never stacked, a closed stack's range selection and Keep reaching only the
@@ -1520,6 +1838,8 @@ staying listed.
 - Burst stacks from a real iPhone or Pixel burst: the tests write the plan
   entries and a GCamera BurstID by hand; Apple's MakerNotes BurstUUID is
   read through exiftool's `BurstUUID` tag on no real file here.
+- Live Photos from a real iPhone: the tests write `live_pair` by hand, and
+  Play Live (the button, Space, press and hold) is left to the browser tests.
 - Semantic search and Find similar through the venv: tested only as "unavailable,
   falls back", not with the real model.
 - Start-up time on a large real library read from disk.

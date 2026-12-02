@@ -4,7 +4,8 @@
   media-intake queue add PATH --label NAME [--kind drive|folder] [--event [PROJECT/]SLUG@YYYY-MM-DD ...]
                                            register a folder (counts, size, free-space check);
                                            --kind folder = a folder on the laptop's own disk
-  media-intake queue run [--chunk 2000] [--inhibit]   process every source in chunks (resumable)
+  media-intake queue run [--chunk 2000] [--inhibit] [--skip-failed]
+                                           process every source in chunks (resumable)
   media-intake queue status [--json]       one row per source, what waits for you, the next command
   media-intake queue offload NAME [--yes]  DELETES the drive originals of finished, reviewed chunks
                                            (refused for --kind folder: you delete the folder yourself)
@@ -24,6 +25,12 @@ When a step fails, the run stops and says why in one line (the end of the
 step's log, without file names) and where the log is.
 The run STOPS before every decision that is yours: quarantine review, trash
 suggestions and offload (status prints the commands).
+
+A file whose checksum-verified copy fails stops the run at stage. With
+--skip-failed, stage is tried once more; a file that fails again, its size and
+mtime unchanged (a bad sector), is left out of the chunk and the run goes on.
+It is never staged or offloaded and stays on the drive; status lists it
+(<state>/queue/<label>/skipped.json), and every later run reports it.
 
 --event days are passed to every chunk's plan (plan --event): Event|SLUG tags, and with
 a project, that day's camera files go to the project's folder.
@@ -52,6 +59,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(HERE)  # after the stdlib: never shadow a stdlib module
 import config  # noqa: E402
 import sources  # noqa: E402
+import stage_copy  # noqa: E402  (stage's failed and skipped records)
 
 CFG = config.get()
 HOME = os.path.expanduser("~")
@@ -223,10 +231,10 @@ def maybe_trash(batch):
     return out
 
 
-def step_cmd(step, src, batch, listfile):
+def step_cmd(step, src, batch, listfile, skip_failed=False):
     if step == "stage":
         return [PY, "-I", INTAKE, "stage", src["root"], "--kind", src.get("kind", "drive"), "--batch", batch,
-                "--only", listfile]
+                "--only", listfile] + (["--skip-failed"] if skip_failed else [])
     if step == "plan":
         return [PY, "-I", INTAKE, "plan", batch] + [x for t in src.get("events") or [] for x in ("--event", t)]
     if step in ("scan", "apply", "tag"):
@@ -236,7 +244,7 @@ def step_cmd(step, src, batch, listfile):
     raise ValueError(step)
 
 
-def do_step(step, src, ch, batch, listfile, log):
+def do_step(step, src, ch, batch, listfile, log, skip_failed=False):
     """Run one step. Returns (ok, note)."""
     b = bdir(batch)
     if step == "apply" and os.path.exists(os.path.join(b, "plan.json")) \
@@ -252,9 +260,33 @@ def do_step(step, src, ch, batch, listfile, log):
         if rc:
             return True, f"skipped: VLM unavailable (Ollama or the pinned model, exit {rc}); {len(files)} candidates"
         return True, f"{len(files)} judged"
-    cmd = step_cmd(step, src, batch, listfile)
+    cmd = step_cmd(step, src, batch, listfile, skip_failed)
     rc = run_cmd((WRAPPER if step in HEAVY_STEPS else []) + cmd, log)
+    if rc and step == "stage" and skip_failed and os.path.exists(os.path.join(b, stage_copy.FAILED)):
+        rc = run_cmd(cmd, log)  # --skip-failed: once more, so a file that fails again (unchanged) is skipped
     return rc == 0, "done" if rc == 0 else f"exit {rc}"
+
+
+def skipped_file(label):
+    return os.path.join(QDIR, label, "skipped.json")
+
+
+def note_skipped(label, n, batch):
+    """Copy the chunk's stage-skipped.json into the source's durable skipped.json (kept after the batch is
+    gone). Returns how many of the chunk's files were skipped."""
+    got = stage_copy.load_skipped(bdir(batch))
+    p = skipped_file(label)
+    rows = [r for r in load(p, []) if r.get("batch") != batch]
+    rows += [dict(chunk=n, batch=batch, rel=rel, path=r.get("src"), size=r.get("size"), mtime_ns=r.get("mtime_ns"),
+                  reason=r.get("reason"), attempts=r.get("attempts"), at=now()) for rel, r in sorted(got.items())]
+    if rows or os.path.exists(p):
+        save(p, rows)
+    return len(got)
+
+
+def skipped_paths(label):
+    """The source paths of every file the source's chunks skipped (queue run --skip-failed)."""
+    return [r["path"] for r in load(skipped_file(label), []) if r.get("path")]
 
 
 # Why a step failed, in one line for a person: the last line the step wrote to its log, with every path and
@@ -403,7 +435,11 @@ def run_queue(a):
                     with open(listfile, "w", opener=_private) as f:
                         f.write("".join(r + "\n" for r, _ in files))
                 start = log_size(log)
-                ok, note = do_step(step, src, ch, batch, listfile, log)
+                ok, note = do_step(step, src, ch, batch, listfile, log, a.skip_failed)
+                if ok and step == "stage":
+                    ch["skipped"] = note_skipped(label, n, batch)
+                    if ch["skipped"]:
+                        note = f"done; {ch['skipped']} skipped after failing twice (never staged)"
                 if not ok:
                     why = log_reason(log, start)
                     ch["error"] = f"{step} failed ({note})" + (f": {why}" if why else "")
@@ -423,6 +459,10 @@ def run_queue(a):
         if all(src["chunks"].get(str(n), {}).get("done") for n in range(1, len(chunks) + 1)):
             src["finished"] = src.get("finished") or now()
             save(QFILE, q)
+    for label in q["sources"]:  # every run says so, with the flag or without
+        if gone := skipped_paths(label):
+            print(f"[{label}] {len(gone)} files skipped after failing the copy twice; never staged or offloaded, "
+                  f"still on the source: {skipped_file(label)}", flush=True)
     print("queue run finished; waiting for you: media-intake queue status")
 
 
@@ -527,7 +567,8 @@ def status_model(q):
                 waiting.append(dict(what="offload", label=label, commands=[f"{ME} offload {label} --yes"]))
         rows.append(dict(label=label, kind=kind, root=src["root"], state=state, files=src["files"],
                          bytes=src["bytes"], quarantined=quar, in_review=review, changed=changed_at(src),
-                         chunks_total=len(chunks), chunks_done=done, offloaded=offloaded, chunks=detail))
+                         chunks_total=len(chunks), chunks_done=done, offloaded=offloaded, chunks=detail,
+                         skipped=skipped_paths(label)))
     first = {w["what"]: w for w in reversed(waiting)}  # the first entry of each kind
     if "failed" in first:
         nxt = f"fix {first['failed']['label']} (see above), then {ME} run --inhibit"
@@ -593,6 +634,12 @@ def render_status(m):
         else:
             out.append(f"  {w['label']}: everything is reviewed; delete the source folder yourself")
             out.append(f"    (check the library first; the tool never deletes it): {w['root']}")
+    gone = [r for r in rows if r.get("skipped")]
+    if gone:  # counts and the list's path here; the file paths are in the list and in status --json
+        out += ["", "Skipped (failed the copy twice; never staged or offloaded, still on the source):"]
+        for r in gone:
+            out.append(f"  {r['label']}: {len(r['skipped'])} files, listed in")
+            out.append(f"    {skipped_file(r['label'])}")
     out += ["", f"next: {m['next']}"]
     return "\n".join(out)
 
@@ -672,6 +719,9 @@ def main(argv=None, prog=None):
                    help="files per chunk (default 2000); fixed for a source at its first run")
     s.add_argument("--inhibit", action="store_true",
                    help="keep the laptop from sleeping while it runs (systemd-inhibit)")
+    s.add_argument("--skip-failed", action="store_true",
+                   help="go past a file whose copy fails twice, unchanged (a bad sector): it is left on the "
+                        "source, never staged or offloaded, and listed by status")
     s = sp.add_parser("status", help="what is queued, what waits for you, and the next command",
                       description="One row per queued source, what waits for you, and the next command. "
                                   "Changes nothing.")
