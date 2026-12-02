@@ -42,6 +42,7 @@ import dates  # noqa: E402
 import devices  # noqa: E402
 import exports  # noqa: E402
 import owner  # noqa: E402
+import plugins  # noqa: E402  (after_erase, after_trash: docs/plugins.md)
 import places as myplaces  # noqa: E402  (My places: Place|<name> tags, <state>/places.json)
 import sources  # noqa: E402
 import videohash  # noqa: E402
@@ -1919,6 +1920,7 @@ def cmd_sweep_erased(a):
         date_recs, _ = date_forget(set(paths))
         path_recs, _ = path_forget(set(paths))
     on_drive = sum(v for k, v in found.items() if k.startswith("drive:"))
+    plugin_failed = plugins.notify("after_erase", sig, paths) if paths else 0
     print(f"sweep-erased: {sum(found.values())} copies deleted in {where_}" + counts
           + (f"\n  sidecars (.xmp)              {stats['sidecars'] + sum(orphans.values())}"
              if stats["sidecars"] or orphans else "")
@@ -1933,7 +1935,8 @@ def cmd_sweep_erased(a):
           + (f"\n  backup record entries        {backups}" if backups else "")
           + (f"\n  your places' records         {place_recs}" if place_recs else "")
           + (f"\n  date records                 {date_recs}" if date_recs else "")
-          + (f"\n  refile and resume records    {path_recs}" if path_recs else ""))
+          + (f"\n  refile and resume records    {path_recs}" if path_recs else "")
+          + (f"\n  plugins that failed          {plugin_failed}" if plugin_failed else ""))
     if home:
         print("  (not swept: toolchains, package/build caches, container storage, .git, node_modules)")
     if in_git:
@@ -2221,6 +2224,7 @@ def cmd_erase(a):
             print(f"drive free space wiped: {mb} MB of zeros in {secs:.0f} s" + (f"\n  {note}" if note else ""))
         except SystemExit as e:
             print(f"drive free space NOT wiped: {e}")
+    plugin_failed = plugins.notify("after_erase", shas, gone)  # after every delete; a failure never undoes one
     left = collections.Counter({"exact copies inside git repos (listed, not deleted)": len(in_git),
                                 "near-duplicates left where they are": near_left,
                                 "phone thumbnails the phone refused to delete": prefused,
@@ -2237,7 +2241,8 @@ def cmd_erase(a):
                                 "date records that could not be rewritten (datecheck.json or date-fixes.json "
                                 "keeps the names)": int(bool(date_err)),
                                 "refile and resume records that could not be rewritten (refiles.json, "
-                                "vlm-progress.json or captions-progress.json keeps the names)": int(bool(path_err))})
+                                "vlm-progress.json or captions-progress.json keeps the names)": int(bool(path_err)),
+                                "plugins that failed after_erase (their own records may keep the files)": plugin_failed})
     ok = verify_gone(sig, a.drive, left)
     # The coverage report: every place this erase reached (counts), what it left, what it could not check.
     reached = {"quarantined files (state folder, quarantine/)": len(q),
@@ -2926,6 +2931,8 @@ def trash_files(files, batch=None, phone=None, dry=False):
     if rerr:
         print(f"refile and resume records of the trashed files not dropped: {rerr}")
     marked, spared, err = mark_trashed_copies(gone, index)
+    if gone_paths:  # after the deletes, never on a dry run (it returned above); a failure never undoes one
+        plugins.notify("after_trash", gone, gone_paths)
     print(f"trashed {n} files; sidecars {sc}; thumbnails {th}; phone {ph}"
           + (f"; recognition rows and crops {recog_count(rec)}" if recog_count(rec) else "")
           + ("; the recognition store could not be read (check it)" if rec["store unreadable"] else "")
