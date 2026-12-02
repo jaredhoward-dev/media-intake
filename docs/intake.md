@@ -1275,6 +1275,7 @@ own namespace; your tags win.
 | `XMP-mediaintake:Caption`, `XMP-mediaintake:CaptionModel` (not a tag: a one-sentence description and the model's tag) | `captions` (`captions.py`; [search.md](search.md), "Local captions") | its own fields; tagging never touches them; `captions --redo` replaces them |
 | `AI\|bestshot/cover`, `AI\|bestshot/not-best` | `best-shot` (`best_shot.py`; [gallery.md](gallery.md), "Best shot") | its own, replaced on every run; never written to a file you decided on, named, used or protected |
 | `Used\|<slug>` | `mark-used` | never removed |
+| `Album\|<name>` | you (the gallery's albums: [gallery.md](gallery.md), "Albums") | never touched by a tool; only the gallery's album actions add, rename or remove them |
 | `People\|<Name>`, `Pets\|<Name>` | `people tag` and `pets tag` ([recognition.md](recognition.md)), only for names you gave or confirmed | removes only tags it wrote that no longer apply; never re-adds one you removed from the sidecar; your own `People\|` and `Pets\|` tags are never touched |
 | `Calibrate\|<label>\|yes`, `Calibrate\|<label>\|no` | you (the gallery's "+ tag") | never touched by a tool; only `calibrate` reads them ([configuration.md](configuration.md), "Calibrating label thresholds") |
 
